@@ -277,50 +277,129 @@ perfil público da empresa + dashboard → candidaturas por turno → presenças
 back-office completo (ligar `EventController`/`CompanyController` do backend aos
 modelos reais, substituindo `MockData`).
 
-### 6.2 API REST (ponte entre o website e o Android)
+### 6.2 API REST — é uma extensão do projeto web, não um projeto novo
 
-Ainda não existe nenhum código em `api/`. Segundo `Docs/src/arquitetura.md`
-("API no mesmo repositório"): **não é um serviço à parte** — é mais uma aplicação
-Yii2 dentro do mesmo projeto (`api/`), a partilhar `common/models` e o RBAC, tal como
-`frontend/` e `backend/` já fazem. Isto evita duplicar modelos/regras de negócio.
+A API **não tem repositório nem stack própria**: é literalmente mais uma aplicação
+Yii2 dentro do `archive/VolLink_Web/`, ao lado de `frontend/` e `backend/`, tal como
+já desenhado em `Docs/src/arquitetura.md` ("Apenas um backend" — "A API não é um
+serviço separado: é uma aplicação Yii2 dentro do mesmo repositório, que partilha
+`common/models`, `common/config` e o RBAC"). Continua a correr no mesmo Apache, com
+o mesmo `composer.json`, os mesmos modelos e o mesmo `php yii rbac/init`. Nenhum
+código do website é duplicado — só se acrescenta uma quarta "porta de entrada"
+(`frontend`, `backend`, `console`, e agora `api`) para os **mesmos** dados.
 
-Passos (cruzando `Docs/src/arquitetura.md` §"Autenticação da API",
-`Docs/src/requisitos.md` §"Endpoints da API" e
-`Docs/estudo/android/10-api-rest-volley.md`):
+Ainda não existe nenhum código em `api/`. Passos para a criar (cruzando
+`Docs/src/arquitetura.md` §"Estrutura de pastas"/"URLs", `Docs/src/requisitos.md`
+§"Endpoints da API" e `Docs/estudo/android/10-api-rest-volley.md`):
 
-1. Criar a aplicação `api/` seguindo o mesmo padrão de `frontend/`/`backend/`
-   (config própria, document root `api/web`, alias Apache `/vollink-api` — ver
-   `Docs/src/arquitetura.md` §"URLs", que já avisa para declarar o alias antes do
-   de `/vollink`).
-2. Implementar os 13 endpoints já listados em `Docs/src/requisitos.md`
-   §"Endpoints da API" (`/api/auth/*`, `/api/events`, `/api/applications`,
-   `/api/profile`, `/api/notifications`, `/api/info`), todos reutilizando os
-   modelos de `common/models` — por exemplo, `GET /api/events` deve chamar o mesmo
-   `Event::findPublished()` que já serve o feed web
-   (`Docs/src/funcionalidades-web.md` §3, nota "Android").
-3. Autenticação por **token** (`HttpBearerAuth`), usando o `user.auth_key` existente
-   (RNF-16: "API REST/JSON, autenticação por token"). A permissão `accessMobile` já
-   está pronta e, depois da correção do §3.1, só o role `voluntario` a tem.
-4. Testar sempre com a mesma regra `eventOwner`/permissões do website — a API não
-   cria um segundo sistema de autorização.
+1. Criar a aplicação `api/` com a mesma estrutura de `frontend/`/`backend/`
+   (`api/config`, `api/controllers`, `api/web` como document root), ligada ao
+   mesmo `common/` — não se cria um segundo `composer.json` com outras
+   dependências nem outro ORM.
+2. Alias Apache `/vollink-api` (a par de `/vollink` e `/vollink-admin`), declarado
+   **antes** de `/vollink` no `httpd.conf` por ser mais específico
+   (`Docs/src/arquitetura.md` §"URLs").
+3. Implementar os 14 endpoints já listados em `Docs/src/requisitos.md`
+   §"Endpoints da API":
 
-### 6.3 Android (AMSI)
+   | Verbo | Endpoint | Reaproveita |
+   |---|---|---|
+   | POST | `/api/auth/register` | `frontend/models/SignupForm` (mesma lógica, só muda a resposta para JSON) |
+   | POST | `/api/auth/login` | `common/models/User` (mesmo `auth_key`) |
+   | POST | `/api/auth/verify-email` | `frontend/models/VerifyEmailForm` |
+   | POST | `/api/auth/forgot-password` | fluxo de recuperação a criar no website (§6.1, roadmap) |
+   | GET | `/api/events` | `common/models/Event::findPublished()` — o mesmo método do feed web (US1) |
+   | GET | `/api/events/{id}` | idem, com `with('shifts')` |
+   | POST / GET / DELETE | `/api/applications[/{id}]` | `common/models/Application` |
+   | GET / PUT | `/api/profile` | `common/models/UserDetails` |
+   | GET / PUT | `/api/notifications[/{id}]` | `common/models/Notification` |
+   | GET | `/api/info` | novo, só devolve versão/estado da API |
 
-A app ainda não existe no repositório. O plano já desenhado em
-`Docs/estudo/android/11-aplicacao-ao-vollink.md` (não repetido aqui) cobre:
+   Nenhum destes endpoints reimplementa regra de negócio: cada `actionX` da API
+   chama o **mesmo** modelo ActiveRecord que o `frontend/` já usa (ou vai usar). Se
+   um endpoint parece precisar de uma regra nova, é sinal de que essa regra devia
+   primeiro existir no modelo partilhado, não só na API.
+4. Autenticação por **token** (`yii\filters\auth\HttpBearerAuth`), reaproveitando o
+   `user.auth_key` que o Yii2 Advanced já gera — não se inventa um sistema de login
+   novo. A permissão `accessMobile` já existe no RBAC e, depois da correção do
+   §3.1, só o role `voluntario` a tem.
+5. Autorização: os controladores da API usam o **mesmo** `AccessControl`/`can()`
+   que `frontend/`/`backend/` — a API não cria uma segunda árvore de permissões.
 
-- **9 ecrãs** (Login, Registo, Feed, Detalhe, Candidatura, Minhas candidaturas,
-  Perfil, Notificações, Configurações), navegação `DrawerLayout` + fragmentos.
-- Arquitetura MVC + Singleton + SQLite (cache) + Volley (rede), nunca na UI thread.
-- `SharedPreferences` só para `server_url`/`token`/`user_name` — nunca a password.
-- Checklist de entrega e armadilhas típicas do Teste Prático Individual em
-  `Docs/estudo/android/11` §7–8.
+### 6.3 App Android — projeto à parte, simples, em Gradle
 
-**Importante:** a app só cobre o papel do **voluntário** — nunca implementar
-criação de eventos, gestão de turnos, decisão de candidaturas ou back-office em
-Android (`Docs/src/arquitetura.md` §"Android só para voluntários"). Antes de
-começar o Android, a API (§6.2) tem de ter pelo menos login, feed, detalhe e
-candidaturas a funcionar.
+Ao contrário da API, a app Android **é um projeto separado**: outra linguagem
+(Java), outra ferramenta de build (Gradle, não Composer) e outro IDE (Android
+Studio, não um editor PHP). Não entra dentro de `archive/VolLink_Web/` nem partilha
+`common/`; a única ligação entre os dois projetos é a **rede** (chamadas HTTP à
+API do §6.2). Mantém-se deliberadamente simples, só com o que o enunciado da AMSI
+pede (`Docs/estudo/android/00-enunciado-e-avaliacao.md`) — sem Room, sem Retrofit,
+sem Jetpack Compose, sem injeção de dependências.
+
+**Criação do projeto** (`Docs/estudo/android/01-instalacao-e-introducao.md` §3.1):
+
+- Android Studio → **New Project** → **Empty Views Activity**.
+- Linguagem **Java**; *Minimum API level* **API 27 (Oreo, Android 8.1)** — é o
+  mínimo pedido nas fichas e compatível com RNF-12 (API 26+).
+- Nome/caminho do projeto **sem espaços nem caracteres especiais**.
+- Um **módulo único** `app` (o Gradle padrão do wizard), sem *flavors* nem
+  módulos extra — não há necessidade de multi-módulo para 9 ecrãs.
+
+**Dependências (`app/build.gradle`) — só as necessárias**, nada mais:
+
+```gradle
+dependencies {
+    implementation 'com.android.volley:volley:1.2.1'   // rede (único requisito de rede do enunciado)
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.google.android.material:material:1.11.0' // DrawerLayout/NavigationView
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
+}
+```
+
+Sem `Room` (o enunciado pede **SQLite puro via `SQLiteOpenHelper`**, ver
+`Docs/estudo/android/09-singleton-e-sqlite.md`), sem Retrofit/OkHttp (o enunciado
+pede **Volley**), sem Hilt/Dagger (o enunciado não pede injeção de dependências).
+Ativar **ViewBinding** no `build.gradle` (`viewBinding { enabled = true }`) em vez
+de `findViewById` manual — é o padrão já usado nas fichas
+(`Docs/estudo/android/02-interfaces-layouts.md`).
+
+**Estrutura de pacotes** (resumo de `Docs/estudo/android/11` §5, não repetido por
+inteiro):
+
+```text
+com.vollink.app
+├── modelo/          Evento, Turno, Candidatura, Notificacao, Utilizador
+│                    + Singletons (dados em memória/SQLite) + ModeloBDHelper
+├── adaptadores/      RecyclerView.Adapter (lista de eventos, de candidaturas)
+├── listeners/        callbacks Volley → UI
+├── utils/            AppPrefs (SharedPreferences), VolleySingleton
+└── (activities/fragments na raiz ou em "vistas/")
+```
+
+**9 ecrãs** (Login, Registo, Feed, Detalhe do evento, Candidatura, Minhas
+candidaturas, Perfil, Notificações, Configurações), navegação por
+`DrawerLayout` + `NavigationView` a partir de `MenuMainActivity`
+(`Docs/estudo/android/11` §3, tabela completa não repetida aqui).
+
+Regras simples a não quebrar:
+
+- A UI **nunca** chama o Volley diretamente — pede ao Singleton do pacote
+  `modelo`, que responde por *listener* (`Docs/estudo/android/11` §5).
+- `SharedPreferences` só para `server_url`, `token` e `user_name` — **nunca** a
+  password (`Docs/estudo/android/06-menus-sharedpreferences.md`).
+- Cache em SQLite atualizada **registo a registo** (insert/update/delete), nunca
+  "apagar tudo e reinserir" (`Docs/estudo/android/09` §4).
+- `401` da API → limpar o token e voltar ao `LoginActivity`.
+- A app só cobre o papel do **voluntário**: nunca criação de eventos, gestão de
+  turnos, decisão de candidaturas ou back-office
+  (`Docs/src/arquitetura.md` §"Android só para voluntários").
+- **Compila sem erros** antes de qualquer entrega — senão a nota é 0
+  (`Docs/estudo/android/11` §7, repetido no checklist final abaixo).
+
+Antes de começar o Android, a API (§6.2) tem de ter pelo menos login, feed,
+detalhe e candidaturas a funcionar — não vale a pena programar ecrãs contra uma
+API que ainda não existe.
 
 ---
 
