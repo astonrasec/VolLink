@@ -15,6 +15,10 @@
 
 ---
 
+> **Guia passo a passo complementar:** `guia-passo-a-passo/00-indice.md` tem 19
+> ficheiros com o projeto explicado ponto a ponto (web, API e Android, do início ao
+> fim), pensados para tirar dúvidas durante o pair programming.
+
 ## 1. O que é este projeto
 
 - **UC:** Plataformas de Sistemas de Informação (PLSI) + Acesso Móvel a Sistemas de
