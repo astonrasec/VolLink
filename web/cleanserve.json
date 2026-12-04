@@ -7,7 +7,7 @@
     "memory_limit": null
   },
   "server": {
-    "root": "/home/pedro/repo/VolLink/web/web/",
+    "root": "/home/pedrojesus/proj/VolLink/web/web/",
     "port": 8080,
     "hot_reload": true,
     "tls": true

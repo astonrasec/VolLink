@@ -24,7 +24,7 @@ $config = [
     'components' => [
         'request' => [
             // !!! insert a secret key in the following (if it is empty) - this is required by cookie validation
-            'cookieValidationKey' => 'delj1tSHhfy-IiSnrBXj2nlxE8Cvtnvz',
+            'cookieValidationKey' => '98Mv3tSyQ957XvItJkYj6rPz3LMkQh2j',
         ],
         'cache' => [
             'class' => \yii\caching\FileCache::class,
