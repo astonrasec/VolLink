@@ -2,21 +2,33 @@ parameters:
     level: 5
 
     paths:
-        - assets
-        - commands
-        - controllers
-        - mail
-        - models
-        - widgets
-        - tests/Acceptance
-        - tests/Functional
-        - tests/Unit
+        - backend/assets
+        - backend/controllers
+        - backend/models
+        - backend/views
+        - backend/tests/Functional
+        - backend/tests/Unit
+        - common/mail
+        - common/models
+        - common/widgets
+        - common/tests/Unit
+        - console/controllers
+        - console/models
+        - frontend/assets
+        - frontend/controllers
+        - frontend/models
+        - frontend/views
+        - frontend/tests/Acceptance
+        - frontend/tests/Functional
+        - frontend/tests/Unit
 
     scanDirectories:
-        - tests/Support
+        - backend/tests/Support
+        - common/tests/Support
+        - frontend/tests/Support
 
     bootstrapFiles:
-        - tests/_bootstrap.php
+        - phpstan-bootstrap.php
 
     dynamicConstantNames:
         - YII_DEBUG
@@ -26,6 +38,6 @@ parameters:
         - YII_ENV_TEST
 
     ignoreErrors:
-        - '#Unsafe usage of new static\(\).#'
+        - '#Access to an undefined property yii\\web\\IdentityInterface::\$username.#'
 
     tmpDir: %currentWorkingDirectory%/runtime

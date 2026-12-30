@@ -1,7 +1,7 @@
 {
-    "name": "yiisoft/yii2-app-basic",
-    "description": "Yii 2 Basic Project Template",
-    "keywords": ["yii2", "framework", "basic", "project template"],
+    "name": "yiisoft/yii2-app-advanced",
+    "description": "Yii 2 Advanced Project Template",
+    "keywords": ["yii2", "framework", "advanced", "project template"],
     "homepage": "https://www.yiiframework.com/",
     "type": "project",
     "license": "BSD-3-Clause",
@@ -17,7 +17,7 @@
         "php": ">=8.2",
         "yiisoft/yii2": "~2.0.54",
         "yiisoft/yii2-bootstrap5": "~2.0.2",
-        "yiisoft/yii2-symfonymailer": "~2.0.3"
+        "yiisoft/yii2-symfonymailer": "~4.0.0"
     },
     "require-dev": {
         "codeception/c3": "^2.8",
@@ -25,15 +25,22 @@
         "codeception/lib-innerbrowser": "^4.0",
         "codeception/module-asserts": "^3.0",
         "codeception/module-filesystem": "^3.0",
-        "codeception/module-phpbrowser": "^3.0",
-        "codeception/module-yii2": "^1.1",
+        "codeception/module-phpbrowser": "^4.0",
+        "codeception/module-yii2": "^1.1 || ^2.0",
         "codeception/verify": "^3.0",
         "phpstan/phpstan": "^2.1",
-        "symfony/process": "^6.3",
+        "symfony/process": "^6.3 || ^7.0 || ^8.1",
         "yiisoft/yii2-coding-standards": "^3.0",
         "yiisoft/yii2-debug": "~2.1.0",
         "yiisoft/yii2-faker": "~2.0.0",
         "yiisoft/yii2-gii": "~2.2.0"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "common\\tests\\": ["common/tests/", "common/tests/Support"],
+            "backend\\tests\\": ["backend/tests/", "backend/tests/Support"],
+            "frontend\\tests\\": ["frontend/tests/", "frontend/tests/Support"]
+        }
     },
     "config": {
         "allow-plugins": {
@@ -45,39 +52,20 @@
             "enabled": false
         }
     },
-    "scripts": {
-        "cs": "./vendor/bin/phpcs",
-        "cs-fix": "./vendor/bin/phpcbf",
-        "post-install-cmd": [
-            "yii\\composer\\Installer::postInstall"
-        ],
-        "post-create-project-cmd": [
-            "yii\\composer\\Installer::postCreateProject",
-            "yii\\composer\\Installer::postInstall"
-        ],
-        "static": "./vendor/bin/phpstan --memory-limit=-1",
-        "tests": "./vendor/bin/codecept run --env php-builtin"
-    },
-    "extra": {
-        "yii\\composer\\Installer::postCreateProject": {
-            "setPermission": [
-                {
-                    "runtime": "0777",
-                    "web/assets": "0777",
-                    "yii": "0755"
-                }
-            ]
-        },
-        "yii\\composer\\Installer::postInstall": {
-            "generateCookieValidationKey": [
-                "config/web.php"
-            ]
-        }
-    },
     "repositories": [
         {
             "type": "composer",
             "url": "https://asset-packagist.org"
         }
-    ]
+    ],
+    "scripts": {
+        "prepare-static": [
+            "@php init --env=Development --overwrite=All",
+            "@php vendor/bin/codecept build"
+        ],
+        "cs": "./vendor/bin/phpcs",
+        "cs-fix": "./vendor/bin/phpcbf",
+        "static": "./vendor/bin/phpstan --memory-limit=-1",
+        "tests": "./vendor/bin/codecept run --env php-builtin"
+    }
 }

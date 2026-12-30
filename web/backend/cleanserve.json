@@ -1,0 +1,5 @@
+{
+  "name": "vollink-backend",
+  "engine": { "php": "8.4" },
+  "server": { "root": "web/", "port": 8010, "hot_reload": true, "tls": false }
+}

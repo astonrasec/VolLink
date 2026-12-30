@@ -1,0 +1,118 @@
+:root {
+    --vl-teal: #0f766e;
+    --vl-teal-dark: #115e59;
+    --vl-teal-light: #ccfbf1;
+    --vl-bg: #f8fafc;
+    --vl-border: #e2e8f0;
+}
+
+body {
+    font-family: Inter, system-ui, sans-serif;
+    background: var(--vl-bg);
+    color: #0f172a;
+}
+
+a { color: var(--vl-teal); text-decoration: none; }
+h1 { font-weight: 700; font-size: 1.75rem; }
+h2 { font-weight: 600; font-size: 1.25rem; }
+
+/* Botões */
+.btn { font-weight: 600; }
+.btn-primary {
+    --bs-btn-bg: var(--vl-teal);
+    --bs-btn-border-color: var(--vl-teal);
+    --bs-btn-hover-bg: var(--vl-teal-dark);
+    --bs-btn-hover-border-color: var(--vl-teal-dark);
+    --bs-btn-active-bg: var(--vl-teal-dark);
+    --bs-btn-active-border-color: var(--vl-teal-dark);
+    --bs-btn-disabled-bg: var(--vl-teal);
+    --bs-btn-disabled-border-color: var(--vl-teal);
+}
+.btn-light {
+    --bs-btn-bg: #fff;
+    --bs-btn-border-color: var(--vl-border);
+}
+
+/* Menu */
+.vl-nav { background: #fff; border-bottom: 1px solid var(--vl-border); }
+.vl-brand { color: var(--vl-teal); font-weight: 700; font-size: 1.4rem; }
+.vl-nav .nav-link.active { color: var(--vl-teal); }
+.vl-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--vl-teal-light);
+    color: var(--vl-teal);
+    font-weight: 700;
+    font-size: .8rem;
+}
+.vl-avatar-lg { width: 4.5rem; height: 4.5rem; font-size: 1.25rem; }
+
+/* Faixa verde clara (feed e perfil público) */
+.vl-hero { background: var(--vl-teal-light); }
+
+/* Cartões */
+.vl-card {
+    background: #fff;
+    border: 1px solid var(--vl-border);
+    border-radius: .75rem;
+}
+.vl-card-head { padding: 1rem 1.25rem; font-weight: 500; }
+.vl-ambiente { background: #dcfce7; color: #166534; }
+.vl-social   { background: #ffedd5; color: #9a3412; }
+.vl-educacao { background: #dbeafe; color: #1e40af; }
+
+/* Etiquetas de estado */
+.vl-badge {
+    display: inline-block;
+    padding: .2rem .7rem;
+    border-radius: 2rem;
+    font-size: .75rem;
+    font-weight: 600;
+}
+.vl-badge::before { content: '● '; }
+.vl-green { background: #dcfce7; color: #15803d; }
+.vl-amber { background: #fef3c7; color: #b45309; }
+.vl-red   { background: #fee2e2; color: #b91c1c; }
+.vl-gray  { background: #f1f5f9; color: #475569; }
+
+/* Separadores (tabs) */
+.vl-tabs { border-bottom: 1px solid var(--vl-border); gap: .5rem; }
+.vl-tabs .nav-link { color: #64748b; border-bottom: 2px solid transparent; }
+.vl-tabs .nav-link.active { color: var(--vl-teal); border-color: var(--vl-teal); font-weight: 600; }
+
+/* Tabelas */
+.vl-table th {
+    background: var(--vl-bg);
+    color: #64748b;
+    font-size: .8rem;
+    font-weight: 600;
+    padding: .75rem 1rem;
+}
+.vl-table td { padding: .9rem 1rem; vertical-align: middle; }
+
+/* Ícone quadrado */
+.vl-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    flex-shrink: 0;
+    border-radius: .5rem;
+    background: var(--vl-teal-light);
+    color: var(--vl-teal);
+}
+
+/* Login e registo: ecrã dividido */
+.vl-split { min-height: 100vh; }
+.vl-split-brand { background: var(--vl-teal); color: #fff; }
+.vl-form-card { width: 100%; max-width: 26rem; }
+
+/* Escolha do tipo de conta */
+.vl-type { border: 1px solid var(--vl-border); border-radius: .75rem; text-align: left; }
+.btn-check:checked + .vl-type { border-color: var(--vl-teal); background: #f0fdfa; }
