@@ -1,306 +1,127 @@
 <?php
 
-declare(strict_types=1);
+
+/*
+actionIndex recebe os filtros pelo endereço, filtra a lista e põe-na num 
+ArrayDataProvider com 3 por página.
+
+actionViewAs e actionNotYet são temporárias.
+
+As ações do template que enviam emails (repor palavra-passe, verificar email) 
+saem por agora e voltam com a base de dados. 
+Ficam guardadas no commit do passo 0.
+*/
 
 namespace frontend\controllers;
 
-use common\models\LoginForm;
-use frontend\models\ContactForm;
-use frontend\models\PasswordResetRequestForm;
-use frontend\models\ResendVerificationEmailForm;
-use frontend\models\ResetPasswordForm;
-use frontend\models\SignupForm;
-use frontend\models\VerifyEmailForm;
+use frontend\models\LoginEmailForm;
+use frontend\models\RecoverForm;
+use frontend\models\RegisterForm;
+use frontend\models\SampleData;
 use Yii;
-use yii\base\InvalidArgumentException;
-use yii\captcha\CaptchaAction;
-use yii\filters\AccessControl;
+use yii\data\ArrayDataProvider;
 use yii\filters\VerbFilter;
-use yii\mail\MailerInterface;
-use yii\web\BadRequestHttpException;
 use yii\web\Controller;
 use yii\web\ErrorAction;
-use yii\web\Response;
 
-/**
- * Site controller
- */
 class SiteController extends Controller
 {
-    public function __construct(
-        $id,
-        $module,
-        private readonly MailerInterface $mailer,
-        $config = [],
-    ) {
-        parent::__construct($id, $module, $config);
-    }
-
-    /**
-     * {@inheritdoc}
-     */
-    public function behaviors(): array
+    public function behaviors()
     {
         return [
-            'access' => [
-                'class' => AccessControl::class,
-                'only' => ['logout', 'signup'],
-                'rules' => [
-                    [
-                        'actions' => ['signup'],
-                        'allow' => true,
-                        'roles' => ['?'],
-                    ],
-                    [
-                        'actions' => ['logout'],
-                        'allow' => true,
-                        'roles' => ['@'],
-                    ],
-                ],
-            ],
             'verbs' => [
                 'class' => VerbFilter::class,
-                'actions' => [
-                    'logout' => ['post'],
-                ],
+                'actions' => ['not-yet' => ['post']],
             ],
         ];
     }
 
-    /**
-     * {@inheritdoc}
-     */
-    public function actions(): array
+    public function actions()
     {
         return [
-            'error' => [
-                'class' => ErrorAction::class,
-            ],
-            'captcha' => [
-                'class' => CaptchaAction::class,
-                'fixedVerifyCode' => YII_ENV_TEST ? 'testme' : null,
-            ],
+            'error' => ['class' => ErrorAction::class],
         ];
     }
 
-    /**
-     * Displays homepage.
-     *
-     * @return string
-     */
-    public function actionIndex(): string
+    /** Página inicial: lista de eventos com filtros. */
+    public function actionIndex($q = '', $category = '', $location = '', $date = '')
     {
-        return $this->render('index');
-    }
+        $events = array_filter(SampleData::events(), function ($e) use ($q, $category, $location, $date) {
+            return $e['status'] === 'Publicado'
+                && ($q === '' || mb_stripos($e['title'], $q) !== false)
+                && ($category === '' || $e['category'] === $category)
+                && ($location === '' || mb_stripos($e['location'], $location) !== false)
+                && ($date === '' || $e['isoDate'] === $date);
+        });
 
-    /**
-     * Logs in a user.
-     *
-     * @return string|Response
-     */
-    public function actionLogin(): string|Response
-    {
-        if (!Yii::$app->user->isGuest) {
-            return $this->goHome();
-        }
+        $dataProvider = new ArrayDataProvider([
+            'allModels' => array_values($events),
+            'pagination' => ['pageSize' => 3],
+        ]);
 
-        $model = new LoginForm();
-
-        if ($model->load(Yii::$app->request->post()) && $model->login()) {
-            return $this->goBack();
-        }
-
-        $model->password = '';
-
-        return $this->render('login', [
-            'model' => $model,
+        return $this->render('index', [
+            'dataProvider' => $dataProvider,
+            'filters' => compact('q', 'category', 'location', 'date'),
         ]);
     }
 
-    /**
-     * Logs out the current user.
-     *
-     * @return Response
-     */
-    public function actionLogout(): Response
+    public function actionLogin()
     {
-        Yii::$app->user->logout();
+        $this->layout = 'auth';
+        $model = new LoginEmailForm();
 
+        if ($model->load(Yii::$app->request->post()) && $model->validate()) {
+            Yii::$app->session->setFlash('info', 'Dados válidos. O login verdadeiro precisa da base de dados.');
+        }
+
+        return $this->render('login', ['model' => $model]);
+    }
+
+    public function actionSignup()
+    {
+        $this->layout = 'auth';
+        $model = new RegisterForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->validate()) {
+            return $this->redirect(['check-email', 'email' => $model->email]);
+        }
+
+        return $this->render('signup', ['model' => $model]);
+    }
+
+    public function actionRequestPasswordReset()
+    {
+        $this->layout = 'auth';
+        $model = new RecoverForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->validate()) {
+            Yii::$app->session->setFlash('info', 'O envio do link precisa da base de dados.');
+        }
+
+        return $this->render('recover', ['model' => $model]);
+    }
+
+    public function actionCheckEmail($email = 'ana.silva@email.pt')
+    {
+        $this->layout = 'auth';
+        return $this->render('checkEmail', ['email' => $email]);
+    }
+
+    /** TEMPORÁRIO: troca o menu entre visitante, voluntário e empresa. */
+    public function actionViewAs($role)
+    {
+        Yii::$app->session->set('role', $role);
+
+        if ($role === 'company') {
+            return $this->redirect(['company/dashboard']);
+        }
         return $this->goHome();
     }
 
-    /**
-     * Displays contact page.
-     *
-     * @return string|Response
-     */
-    public function actionContact(): string|Response
+    /** TEMPORÁRIO: destino dos botões que ainda precisam da base de dados. */
+    public function actionNotYet()
     {
-        $model = new ContactForm();
-
-        if ($model->load(Yii::$app->request->post()) && $model->validate()) {
-            $sent = $model->sendEmail(
-                $this->mailer,
-                Yii::$app->params['adminEmail'],
-                Yii::$app->params['senderEmail'],
-                Yii::$app->params['senderName'],
-            );
-
-            if ($sent) {
-                Yii::$app->session->setFlash('success', 'Thank you for contacting us. We will respond to you as soon as possible.');
-            } else {
-                Yii::$app->session->setFlash('error', 'There was an error sending your message.');
-            }
-
-            return $this->refresh();
-        }
-
-        return $this->render('contact', [
-            'model' => $model,
-        ]);
-    }
-
-    /**
-     * Displays about page.
-     *
-     * @return string
-     */
-    public function actionAbout(): string
-    {
-        return $this->render('about');
-    }
-
-    /**
-     * Signs user up.
-     *
-     * @return string|Response
-     */
-    public function actionSignup(): string|Response
-    {
-        $model = new SignupForm();
-
-        $signed = $model->load(Yii::$app->request->post()) && $model->signup(
-            $this->mailer,
-            Yii::$app->params['supportEmail'],
-            Yii::$app->name,
-        );
-
-        if ($signed) {
-            Yii::$app->session->setFlash('success', 'Thank you for registration. Please check your inbox for verification email.');
-            return $this->goHome();
-        }
-
-        return $this->render('signup', [
-            'model' => $model,
-        ]);
-    }
-
-    /**
-     * Requests password reset.
-     *
-     * @return string|Response
-     */
-    public function actionRequestPasswordReset(): string|Response
-    {
-        $model = new PasswordResetRequestForm();
-
-        if ($model->load(Yii::$app->request->post()) && $model->validate()) {
-            $sent = $model->sendEmail(
-                $this->mailer,
-                Yii::$app->params['supportEmail'],
-                Yii::$app->name,
-            );
-
-            if ($sent) {
-                Yii::$app->session->setFlash('success', 'Check your email for further instructions.');
-
-                return $this->goHome();
-            }
-
-            Yii::$app->session->setFlash('error', 'Sorry, we are unable to reset password for the provided email address.');
-        }
-
-        return $this->render('requestPasswordResetToken', [
-            'model' => $model,
-        ]);
-    }
-
-    /**
-     * Resets password.
-     *
-     * @param string $token
-     * @return string|Response
-     * @throws BadRequestHttpException
-     */
-    public function actionResetPassword(string $token): string|Response
-    {
-        try {
-            $model = new ResetPasswordForm($token);
-        } catch (InvalidArgumentException $e) {
-            throw new BadRequestHttpException($e->getMessage());
-        }
-
-        if ($model->load(Yii::$app->request->post()) && $model->validate() && $model->resetPassword()) {
-            Yii::$app->session->setFlash('success', 'New password saved.');
-
-            return $this->goHome();
-        }
-
-        return $this->render('resetPassword', [
-            'model' => $model,
-        ]);
-    }
-
-    /**
-     * Verify email address
-     *
-     * @param string $token
-     * @return Response
-     * @throws BadRequestHttpException
-     */
-    public function actionVerifyEmail(string $token): Response
-    {
-        try {
-            $model = new VerifyEmailForm($token);
-        } catch (InvalidArgumentException $e) {
-            throw new BadRequestHttpException($e->getMessage());
-        }
-
-        if ($model->verifyEmail()) {
-            Yii::$app->session->setFlash('success', 'Your email has been confirmed!');
-            return $this->goHome();
-        }
-
-        Yii::$app->session->setFlash('error', 'Sorry, we are unable to verify your account with provided token.');
-        return $this->goHome();
-    }
-
-    /**
-     * Resend verification email
-     *
-     * @return string|Response
-     */
-    public function actionResendVerificationEmail(): string|Response
-    {
-        $model = new ResendVerificationEmailForm();
-
-        if ($model->load(Yii::$app->request->post()) && $model->validate()) {
-            $sent = $model->sendEmail(
-                $this->mailer,
-                Yii::$app->params['supportEmail'],
-                Yii::$app->name,
-            );
-
-            if ($sent) {
-                Yii::$app->session->setFlash('success', 'Check your email for further instructions.');
-                return $this->goHome();
-            }
-
-            Yii::$app->session->setFlash('error', 'Sorry, we are unable to resend verification email for the provided email address.');
-        }
-
-        return $this->render('resendVerificationEmail', [
-            'model' => $model,
-        ]);
+        Yii::$app->session->setFlash('info', 'Este botão só faz alguma coisa quando houver base de dados.');
+        return $this->redirect(Yii::$app->request->referrer ?: ['index']);
     }
 }

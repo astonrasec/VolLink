@@ -1,124 +1,66 @@
 <?php
 
-declare(strict_types=1);
-
 /** @var yii\web\View $this */
-/** @var yii\bootstrap5\ActiveForm $form */
-/** @var \frontend\models\SignupForm $model */
+/** @var frontend\models\RegisterForm $model */
 
 use yii\bootstrap5\ActiveForm;
-use yii\bootstrap5\Html;
+use yii\helpers\Html;
 
-$this->title = 'Create a new account';
-$this->params['breadcrumbs'][] = $this->title;
-$this->params['meta_description'] = 'Create a new account to start building with Yii2.';
-$this->params['meta_keywords'] = 'yii, yii2, signup, register, create account';
-$htmlIcon = <<<HTML
-{label}<div class="input-group"><span class="input-group-text" aria-hidden="true">%s</span>{input}</div>{error}{hint}
-HTML;
-$labelOptions = ['class' => 'form-label fw-semibold small'];
+$this->title = 'Criar conta';
+
+$types = [
+    'volunteer' => ['Voluntário', 'Quero participar', 'person-heart'],
+    'company' => ['Empresa', 'Quero organizar', 'building'],
+];
 ?>
-<div class="site-signup d-flex align-items-center justify-content-center py-5">
-    <div class="card border-0 overflow-hidden login-split-card">
-        <div class="row g-0">
+<div class="row g-0 vl-split">
+    <?= $this->render('_brand') ?>
+    <div class="col-lg-6 d-flex align-items-center justify-content-center p-4">
+        <div class="vl-card vl-form-card p-4">
+            <h1 class="h4">Criar conta</h1>
+            <p class="small text-secondary">Escolhe como queres usar a VolLink.</p>
 
-            <!-- Brand panel -->
-            <div class="col-md-5 d-none d-md-flex login-brand-panel text-white">
-                <div class="d-flex flex-column justify-content-between p-4 p-lg-5 w-100">
-                    <div>
-                        <?= Html::img(
-                            Yii::getAlias('@web/images/yii3_full_white_for_dark.svg'),
-                            [
-                                'alt' => 'Yii Framework',
-                                'class' => 'mb-4',
-                                'height' => 40,
-                            ],
-                        ) ?>
-                    </div>
-                    <div>
-                        <h2 class="fw-bold mb-3 login-brand-title">
-                            Create Your<br>Account
-                        </h2>
-                        <p class="opacity-75 mb-0 login-brand-text">
-                            Join us and start building amazing applications with Yii2.
-                        </p>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Form panel -->
-            <div class="col-md-7">
-                <div class="p-4 p-lg-5">
-                    <div class="text-center mb-4">
-                        <div class="d-md-none mb-3">
-                            <?= Html::img(
-                                Yii::getAlias('@web/images/yii3_full_black_for_light.svg'),
-                                [
-                                    'alt' => 'Yii Framework',
-                                    'class' => 'login-mobile-logo',
-                                    'height' => 36,
-                                ],
-                            ) ?>
+            <?php $form = ActiveForm::begin(['id' => 'signup-form']); ?>
+                <div class="row g-2 mb-3">
+                    <?php foreach ($types as $value => [$title, $text, $icon]): ?>
+                        <div class="col-6">
+                            <input type="radio" class="btn-check" name="RegisterForm[type]" id="type-<?= $value ?>"
+                                   value="<?= $value ?>" <?= $model->type === $value ? 'checked' : '' ?>>
+                            <label class="btn vl-type w-100 p-3" for="type-<?= $value ?>">
+                                <i class="bi bi-<?= $icon ?>"></i>
+                                <div><?= $title ?></div>
+                                <div class="small fw-normal text-secondary"><?= $text ?></div>
+                            </label>
                         </div>
-                        <h1 class="h3 fw-bold mb-1"><?= Html::encode($this->title) ?></h1>
-                        <p class="text-body-secondary small">Fill out the fields below to get started</p>
-                    </div>
-
-                    <?php $form = ActiveForm::begin(['id' => 'form-signup']); ?>
-
-                    <div class="mb-3">
-                        <?= $form->field($model, 'username', [
-                            'options' => ['class' => 'mb-0'],
-                            'template' => sprintf($htmlIcon, '&#128100;'),
-                            'inputOptions' => [
-                                'autofocus' => true,
-                                'class' => 'form-control',
-                                'placeholder' => 'username',
-                            ],
-                        ])->textInput()->label('Your Username', $labelOptions) ?>
-                    </div>
-
-                    <div class="mb-3">
-                        <?= $form->field($model, 'email', [
-                            'options' => ['class' => 'mb-0'],
-                            'template' => sprintf($htmlIcon, '&#9993;'),
-                            'inputOptions' => [
-                                'class' => 'form-control',
-                                'placeholder' => 'email@example.com',
-                            ],
-                        ])->textInput()->label('Your Email', $labelOptions) ?>
-                    </div>
-
-                    <div class="mb-4">
-                        <?= $form->field($model, 'password', [
-                            'options' => ['class' => 'mb-0'],
-                            'template' => sprintf($htmlIcon, '&#128274;'),
-                            'inputOptions' => [
-                                'class' => 'form-control',
-                                'placeholder' => 'Password',
-                            ],
-                        ])->passwordInput()->label('Your Password', $labelOptions) ?>
-                    </div>
-
-                    <div class="d-grid">
-                        <?= Html::submitButton(
-                            'Signup',
-                            [
-                                'class' => 'btn login-btn btn-lg rounded-3 text-white',
-                                'name' => 'signup-button',
-                            ],
-                        ) ?>
-                    </div>
-
-                    <?php ActiveForm::end(); ?>
-
-                    <div class="text-body-secondary text-center mt-3 small">
-                        Already have an account? <?= Html::a('Login', ['site/login']) ?>
-                    </div>
-
+                    <?php endforeach ?>
                 </div>
-            </div>
 
+                <?= $form->field($model, 'name')->textInput(['placeholder' => 'Nome completo']) ?>
+                <?= $form->field($model, 'email')->textInput(['placeholder' => 'email@exemplo.pt']) ?>
+                <div class="row g-2">
+                    <div class="col-sm-6"><?= $form->field($model, 'password')->passwordInput(['placeholder' => 'Mínimo 8 caracteres']) ?></div>
+                    <div class="col-sm-6"><?= $form->field($model, 'passwordRepeat')->passwordInput(['placeholder' => 'Repete a palavra-passe']) ?></div>
+                </div>
+                <div id="birth-date">
+                    <?= $form->field($model, 'birthDate')->input('date') ?>
+                </div>
+                <?= $form->field($model, 'terms')->checkbox() ?>
+                <?= Html::submitButton('Criar conta', ['class' => 'btn btn-primary w-100', 'id' => 'create-account']) ?>
+            <?php ActiveForm::end(); ?>
+
+            <p class="text-center small text-secondary mt-3 mb-0">
+                Já tens conta? <?= Html::a('Entrar', ['site/login']) ?>
+            </p>
         </div>
     </div>
 </div>
+<?php
+// o botão só fica ativo com os termos aceites; a data de nascimento só aparece ao voluntário
+$this->registerJs(<<<JS
+function updateForm() {
+    $('#create-account').prop('disabled', !$('#registerform-terms').is(':checked'));
+    $('#birth-date').toggle($('#type-volunteer').is(':checked'));
+}
+$('#signup-form').on('change', 'input', updateForm);
+updateForm();
+JS);
