@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace backend\controllers;
 
+use common\models\Application;
+use common\models\Event;
 use common\models\LoginForm;
+use common\models\User;
+use common\models\UserDetails;
 use Yii;
+use yii\data\ActiveDataProvider;
 use yii\filters\AccessControl;
 use yii\filters\VerbFilter;
 use yii\web\Controller;
@@ -54,18 +59,44 @@ class SiteController extends Controller
         return [
             'error' => [
                 'class' => ErrorAction::class,
+                // quem não fez login não vê o menu do back-office
+                'layout' => Yii::$app->user->isGuest ? 'blank' : 'main',
             ],
         ];
     }
 
     /**
-     * Displays homepage.
-     *
-     * @return string
+     * Dashboard: estatísticas básicas (RF-BO-04).
      */
     public function actionIndex(): string
     {
-        return $this->render('index');
+        $pending = User::find()
+            ->joinWith('details')
+            ->where([
+                'user_details.account_type' => UserDetails::TYPE_COMPANY,
+                'user_details.account_status' => UserDetails::STATUS_PENDING,
+            ])
+            ->andWhere(['!=', 'user.status', User::STATUS_DELETED])
+            ->orderBy(['user.created_at' => SORT_ASC]);
+
+        return $this->render('index', [
+            'totals' => [
+                'users' => User::find()->where(['!=', 'status', User::STATUS_DELETED])->count(),
+                'pending' => (clone $pending)->count(),
+                'events' => Event::find()->where(['status' => Event::STATUS_PUBLISHED])->count(),
+                'applications' => Application::find()->count(),
+            ],
+            'companies' => new ActiveDataProvider([
+                'query' => $pending->limit(5),
+                'pagination' => false,
+                'sort' => false,
+            ]),
+            'events' => new ActiveDataProvider([
+                'query' => Event::find()->with('creator.details')->orderBy(['id' => SORT_DESC])->limit(3),
+                'pagination' => false,
+                'sort' => false,
+            ]),
+        ]);
     }
 
     /**
@@ -82,6 +113,7 @@ class SiteController extends Controller
         $this->layout = 'blank';
 
         $model = new LoginForm();
+        $model->rememberMe = false;
         if ($model->load(Yii::$app->request->post()) && $model->login()) {
             return $this->goBack();
         }
