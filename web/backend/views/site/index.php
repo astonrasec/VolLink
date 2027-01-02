@@ -3,10 +3,13 @@
 declare(strict_types=1);
 
 /** @var yii\web\View $this */
-/** @var yii\data\ArrayDataProvider $companies */
-/** @var yii\data\ArrayDataProvider $events */
+/** @var array<string, int|string> $totals */
+/** @var yii\data\ActiveDataProvider $companies */
+/** @var yii\data\ActiveDataProvider $events */
 
 use backend\helpers\Ui;
+use common\models\Event;
+use common\models\User;
 use hail812\adminlte\widgets\InfoBox;
 use yii\grid\GridView;
 use yii\helpers\Html;
@@ -16,10 +19,10 @@ $this->params['subtitle'] = 'Visão geral da plataforma';
 
 // [texto, número, ícone, cor]
 $stats = [
-    ['Utilizadores', '128', 'fas fa-users', 'teal'],
-    ['Empresas pendentes', '6', 'fas fa-clipboard-list', 'warning'],
-    ['Eventos publicados', '24', 'fas fa-calendar-check', 'teal'],
-    ['Candidaturas', '312', 'fas fa-check-square', 'teal'],
+    ['Utilizadores', $totals['users'], 'fas fa-users', 'teal'],
+    ['Empresas pendentes', $totals['pending'], 'fas fa-clipboard-list', 'warning'],
+    ['Eventos publicados', $totals['events'], 'fas fa-calendar-check', 'teal'],
+    ['Candidaturas', $totals['applications'], 'fas fa-check-square', 'teal'],
 ];
 ?>
 <div class="row">
@@ -27,7 +30,7 @@ $stats = [
         <div class="col-md-6 col-xl-3">
             <?= InfoBox::widget([
                 'text' => $text,
-                'number' => $number,
+                'number' => (string) $number,
                 'icon' => $icon,
                 'iconTheme' => $color,
                 'options' => ['class' => 'info-box vl-stat'],
@@ -47,14 +50,14 @@ $stats = [
             'summary' => '',
             'tableOptions' => ['class' => 'table mb-0'],
             'columns' => [
-                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn ($m) => Ui::person($m['name'])],
+                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn (User $user) => Ui::person($user->name)],
                 ['label' => 'Email', 'value' => 'email'],
-                ['label' => 'Data', 'value' => 'date'],
-                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                ['label' => 'Data', 'value' => fn (User $user) => date('d/m/Y', $user->created_at)],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (User $user) => Ui::badge($user->details->account_status)],
                 [
                     'label' => 'Ação',
                     'format' => 'raw',
-                    'value' => fn ($m) => Html::a('Validar', ['company/index', 'q' => $m['name']], ['class' => 'btn btn-outline-secondary btn-sm']),
+                    'value' => fn (User $user) => Html::a('Validar', ['company/index', 'q' => $user->email], ['class' => 'btn btn-outline-secondary btn-sm']),
                 ],
             ],
         ]) ?>
@@ -73,10 +76,10 @@ $stats = [
             'tableOptions' => ['class' => 'table mb-0'],
             'columns' => [
                 ['label' => 'Evento', 'value' => 'title'],
-                ['label' => 'Empresa', 'value' => 'company'],
-                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
-                ['label' => 'Data', 'value' => 'date'],
-                ['label' => 'Ação', 'format' => 'raw', 'value' => fn ($m) => Html::a('Ver', ['event/index', 'q' => $m['title']])],
+                ['label' => 'Empresa', 'value' => fn (Event $event) => $event->creator->name],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (Event $event) => Ui::badge($event->statusLabel)],
+                ['label' => 'Data', 'value' => fn (Event $event) => date('d/m/Y', strtotime($event->start_time))],
+                ['label' => 'Ação', 'format' => 'raw', 'value' => fn (Event $event) => Html::a('Ver', ['event/index', 'q' => $event->title])],
             ],
         ]) ?>
     </div>

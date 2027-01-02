@@ -7367,3 +7367,44 @@ git commit -m "feat(backend): company validation, event moderation and real dash
 - As candidaturas são poucas (as de demonstração), não os 312 do mockup.
 - As **horas** do RF-BO-04 precisam da tabela `attendance`, que só faz sentido quando houver presenças.
 - Continua a faltar o **RBAC**: qualquer conta ativa entra no back-office. É o próximo guia.
+
+---
+
+## Entrada 19 — 2027-01-02 10:14 — `Class "backend\models\SampleData" not found`
+
+**Causa:** dois blocos da Entrada 18 foram colados no ficheiro errado.
+
+- o código do `SiteController` ficou em `backend/controllers/CompanyController.php`;
+- o código da vista de **eventos** ficou em `backend/views/company/index.php`.
+
+Por isso o `SiteController.php` continuava a usar o `SampleData`, que já tinha sido apagado no Passo 6.
+
+**Correção** (em `web/`, **primeiro** levar o código para o sítio certo):
+
+```bash
+cp backend/controllers/CompanyController.php backend/controllers/SiteController.php
+```
+
+```bash
+cp backend/views/company/index.php backend/views/event/index.php
+```
+
+Depois colar o que falta, do Passo 3 da Entrada 18: `CompanyController.php` e `views/company/index.php`.
+
+Apagar também duas cópias antigas com a extensão mal escrita (`.ph`):
+
+```bash
+git rm backend/views/company/index.ph backend/assets/AppAsset.ph
+```
+
+**Verificar:** `git grep -n "SampleData\|not-yet" -- backend` não escreve nada.
+
+**Se quiseres evitar a colagem:** estes dois comandos (em `web/`) tiram o código diretamente das linhas do diário, sem copiar à mão:
+
+```bash
+sed -n '6572,6704p' ../Docs/diario-pair-programming.md > backend/controllers/CompanyController.php
+```
+
+```bash
+sed -n '6710,6824p' ../Docs/diario-pair-programming.md > backend/views/company/index.php
+```

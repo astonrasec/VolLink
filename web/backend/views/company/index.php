@@ -3,11 +3,13 @@
 declare(strict_types=1);
 
 /** @var yii\web\View $this */
-/** @var yii\data\ArrayDataProvider $dataProvider */
+/** @var yii\data\ActiveDataProvider $dataProvider */
 /** @var string $q */
 /** @var string $status */
 
 use backend\helpers\Ui;
+use common\models\User;
+use common\models\UserDetails;
 use yii\bootstrap4\LinkPager;
 use yii\grid\GridView;
 use yii\helpers\Html;
@@ -17,6 +19,15 @@ $this->title = 'Empresas';
 $this->params['subtitle'] = 'Validar organizações e consultar contas';
 
 $states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJECTED', 'SUSPENDED' => 'SUSPENDED'];
+
+$website = function (?string $url): string {
+    if ($url === null || $url === '') {
+        return '—';
+    }
+    $href = preg_match('#^https?://#i', $url) ? $url : 'https://' . $url;
+
+    return Html::a(Html::encode($url), $href, ['target' => '_blank', 'rel' => 'noopener']);
+};
 ?>
 <div class="card">
     <div class="card-body">
@@ -44,15 +55,15 @@ $states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJE
             'tableOptions' => ['class' => 'table table-hover mb-0'],
             'pager' => ['class' => LinkPager::class],
             'columns' => [
-                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn ($m) => Ui::person($m['name'])],
+                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn (User $user) => Ui::person($user->name)],
                 ['label' => 'Email', 'value' => 'email'],
-                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (User $user) => Ui::badge($user->details->account_status)],
                 [
                     'label' => 'Ação',
                     'format' => 'raw',
-                    'value' => fn ($m) => Html::button('Ver', [
+                    'value' => fn (User $user) => Html::button('Ver', [
                         'class' => 'btn btn-outline-secondary btn-sm',
-                        'data' => ['toggle' => 'modal', 'target' => '#company-' . $m['id']],
+                        'data' => ['toggle' => 'modal', 'target' => '#company-' . $user->id],
                     ]),
                 ],
             ],
@@ -60,26 +71,45 @@ $states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJE
     </div>
 </div>
 
-<?php foreach ($dataProvider->getModels() as $company) : ?>
+<?php foreach ($dataProvider->getModels() as $user) : ?>
+    <?php
+    $details = $user->details;
+    $footer = '';
+
+    if ($details->account_status === UserDetails::STATUS_PENDING) {
+        $footer .= Html::a('Rejeitar', ['reject', 'id' => $user->id], ['class' => 'btn btn-danger']);
+    }
+
+    if (in_array($details->account_status, [UserDetails::STATUS_PENDING, UserDetails::STATUS_REJECTED], true)) {
+        $footer .= Html::a('Validar', ['approve', 'id' => $user->id], [
+            'class' => 'btn btn-teal',
+            'data' => ['method' => 'post'],
+        ]);
+    }
+    ?>
     <?= $this->render('//layouts/_drawer', [
-        'id' => 'company-' . $company['id'],
-        'header' => Ui::avatar($company['name'])
-            . '<div class="mr-auto ml-2"><h5 class="mb-1">' . Html::encode($company['name']) . '</h5>'
-            . Ui::badge($company['status'])
-            . '<div class="small text-muted">' . Html::encode($company['email']) . '</div></div>',
+        'id' => 'company-' . $user->id,
+        'header' => Ui::avatar($user->name)
+            . '<div class="mr-auto ml-2"><h5 class="mb-1">' . Html::encode($user->name) . '</h5>'
+            . Ui::badge($details->account_status)
+            . '<div class="small text-muted">' . Html::encode($user->email) . '</div></div>',
         'body' => '<h6 class="font-weight-bold">Informação da empresa</h6>'
-            . '<p class="text-muted">' . Html::encode($company['description']) . '</p>'
+            . '<p class="text-muted">' . Html::encode($details->description) . '</p>'
             . DetailView::widget([
-                'model' => $company,
+                'model' => $user,
                 'options' => ['class' => 'table vl-detail'],
                 'attributes' => [
-                    ['label' => 'Website', 'format' => 'raw', 'value' => Html::a(Html::encode($company['website']), 'https://' . $company['website'], ['target' => '_blank', 'rel' => 'noopener'])],
-                    ['label' => 'Localização', 'value' => $company['location']],
-                    ['label' => 'Data de registo', 'value' => $company['date']],
-                    ['label' => 'Estado', 'format' => 'raw', 'value' => Ui::badge($company['status'])],
+                    ['label' => 'Website', 'format' => 'raw', 'value' => $website($details->website)],
+                    ['label' => 'Localização', 'value' => $details->location ?: '—'],
+                    ['label' => 'Data de registo', 'value' => date('d/m/Y', $user->created_at)],
+                    ['label' => 'Estado', 'format' => 'raw', 'value' => Ui::badge($details->account_status)],
+                    [
+                        'label' => 'Motivo',
+                        'value' => $details->rejection_reason,
+                        'visible' => $details->account_status === UserDetails::STATUS_REJECTED,
+                    ],
                 ],
             ]),
-        'footer' => Html::a('Rejeitar', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']])
-            . Html::a('Validar', ['site/not-yet'], ['class' => 'btn btn-teal', 'data' => ['method' => 'post']]),
+        'footer' => $footer,
     ]) ?>
 <?php endforeach ?>
