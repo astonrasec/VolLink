@@ -4693,3 +4693,1407 @@ mas cria a conta na mesma. Fica depois do `stderr`, antes do `}`:
 ```php
             return ExitCode::DATAERR;
 ```
+
+---
+
+## Entrada 17 — 2027-01-02 09:29 — CRUD completo de utilizadores no back-office
+
+### O que vamos fazer e porquê
+
+O enunciado (Fase 1) pede **gestão de utilizadores no back-office: CRUD completo com Soft Delete**. A especificação acrescenta o RF-BO-01, RF-BO-03 e RF-BO-05.
+
+| Operação | Onde | Requisito |
+|---|---|---|
+| **C**riar | botão *Novo utilizador* | RF-BO-01 |
+| **R**ead (ler) | lista, pesquisa, filtro e painel *Ver* | RF-BO-05 (estado e último login) |
+| **U**pdate (editar) | botão *Editar* | RF-BO-01 |
+| **D**elete | botão *Eliminar*: a linha fica na base de dados com `status = 0` | Soft Delete |
+| Desativar, ativar, suspender | botões do painel | RF-BO-03 e RF-BO-05 |
+
+Precisamos de uma tabela nova, `user_details` (está no modelo de dados da especificação), porque o nome, o tipo de conta, a suspensão e o último login não cabem na tabela `user`.
+
+Fica **de fora** deste guia: empresas e eventos (são moderação, vêm depois) e o **RBAC**. Atenção: enquanto não houver RBAC, **qualquer conta ativa entra no back-office**. O enunciado pede que isso seja impedido, por isso é o guia seguinte.
+
+### Como copiar sem estragar
+
+Abre este diário **no editor** e copia daí, não do terminal nem da conversa (foi assim que apareceram espaços antes do `<?php` e linhas cortadas). Quando o guia diz *ficheiro completo*, apaga tudo o que o ficheiro tiver e cola o bloco.
+
+Depois de cada passo, em `web/`, confirma a sintaxe de tudo o que mudaste (tem de dizer `No syntax errors detected` em cada ficheiro):
+
+```bash
+git ls-files -m -o --exclude-standard '*.php' | xargs -n1 cleanserve php -l
+```
+
+Todos os comandos deste guia correm-se em `web/`, e o MySQL tem de estar ligado (`docker start cleanserve-web-mysql-1`).
+
+> **Nome do contentor:** o teu projeto usa o `cleanserve-web-mysql-1`, criado pelo CleanServe na pasta `web/` (é onde está a base `vollink`). O `cleanserve-vollink-web-mysql-1` referido nas entradas anteriores é um contentor antigo e está parado: não o ligues.
+
+---
+
+### Passo 0 — Arrumar o que ficou torto
+
+Há três coisas no teu código atual que não são como no guia anterior:
+
+1. `backend/views/event/index.php` ficou com o código das **empresas** (é o erro `Undefined array key "name"`).
+2. `backend/web/css/site.css` ficou com **linhas cortadas**, e por isso parte do estilo não se aplica.
+3. No `AdminController`, o `return ExitCode::DATAERR;` ficou no fim em vez de dentro do `if` (fica resolvido no Passo 5).
+
+`web/backend/views/event/index.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var yii\data\ArrayDataProvider $dataProvider */
+/** @var string $q */
+/** @var string $status */
+
+use backend\helpers\Ui;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Eventos';
+$this->params['subtitle'] = 'Consultar e moderar eventos da plataforma';
+
+$names = ['Publicado', 'Rascunho', 'Cancelado', 'Concluído', 'Arquivado'];
+$states = array_combine($names, $names);
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['event/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-8">
+            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar evento']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('status', $status, $states, ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhum evento encontrado.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Evento', 'value' => 'title'],
+                ['label' => 'Empresa', 'value' => 'company'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                ['label' => 'Data', 'value' => 'date'],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn ($m) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#event-' . $m['id']],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $event) : ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'event-' . $event['id'],
+        'header' => '<div class="mr-auto"><h5 class="mb-0">' . Html::encode($event['title']) . ' ' . Ui::badge($event['status']) . '</h5>'
+            . '<small class="text-muted">' . Html::encode($event['company']) . '</small></div>',
+        'body' => '<h6 class="font-weight-bold">Descrição</h6>'
+            . '<p class="text-muted">Atividade de voluntariado aberta à comunidade, organizada por '
+            . Html::encode($event['company']) . '.</p>'
+            . DetailView::widget([
+                'model' => $event,
+                'options' => ['class' => 'table vl-detail'],
+                'attributes' => [
+                    ['label' => 'Categoria', 'value' => 'Apoio comunitário'],
+                    ['label' => 'Localização', 'value' => 'Leiria'],
+                    ['label' => 'Início', 'value' => $event['date'] . ', 09:00'],
+                    ['label' => 'Fim', 'value' => $event['date'] . ', 13:00'],
+                    ['label' => 'Prazo de candidatura', 'value' => '22/11/2026'],
+                    ['label' => 'Capacidade', 'value' => '50 voluntários'],
+                    ['label' => 'Candidaturas', 'value' => '42'],
+                ],
+            ])
+            . '<h6 class="font-weight-bold">Turnos</h6>'
+            . '<div class="border rounded p-3 d-flex justify-content-between align-items-center">'
+            . '<div><strong>Turno da manhã</strong><div class="small text-muted">09:00 — 13:00</div></div>'
+            . '<span class="small text-muted">24 vagas</span></div>',
+        'footer' => Html::a('Arquivar evento', ['site/not-yet'], ['class' => 'btn btn-outline-secondary', 'data' => ['method' => 'post']])
+            . Html::a('Cancelar evento', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']]),
+    ]) ?>
+<?php endforeach ?>
+```
+
+`web/backend/web/css/site.css` (ficheiro completo)
+
+```css
+/* Cores do VolLink por cima do AdminLTE */
+body { font-family: 'Inter', sans-serif; }
+a, .text-teal-vl { color: #0f766e; }
+.btn-teal { background: #0f766e; border-color: #0f766e; color: #fff; }
+.btn-teal:hover { background: #0b5e58; color: #fff; }
+.content-wrapper { background: #f8fafc; }
+
+/* Barra lateral */
+.main-sidebar { box-shadow: 1px 0 0 #e2e8f0; }
+.main-sidebar .brand-link { border-bottom: 0; }
+.sidebar-light-teal .nav-sidebar > .nav-item > .nav-link.active {
+    background: #ccfbf1;
+    color: #0f766e;
+    box-shadow: none;
+}
+.vl-sidebar-user { position: absolute; bottom: 0; left: 0; right: 0; border-top: 1px solid #e2e8f0; }
+
+/* Etiquetas e avatares */
+.vl-avatar {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
+    background: #ccfbf1; color: #0f766e; font-size: 13px; font-weight: 600;
+}
+.vl-badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+.vl-green { background: #dcfce7; color: #15803d; }
+.vl-amber { background: #fef3c7; color: #b45309; }
+.vl-red   { background: #fee2e2; color: #b91c1c; }
+.vl-blue  { background: #e0f2fe; color: #0369a1; }
+.vl-gray  { background: #f1f5f9; color: #475569; }
+
+/* Cartões de números: ícone à direita, como no mockup */
+.vl-stat { flex-direction: row-reverse; }
+.vl-stat .info-box-number { font-size: 28px; }
+.vl-stat .info-box-icon { width: 44px; height: 44px; font-size: 16px; }
+
+/* Tabelas */
+.card .table td { vertical-align: middle; }
+.card .summary { padding: 12px 16px; color: #64748b; font-size: 13px; }
+.card .pagination { padding: 0 16px; }
+
+/* Painel de detalhe que abre à direita (modal do Bootstrap) */
+.vl-drawer .modal-dialog { position: fixed; top: 0; right: 0; width: 480px; max-width: 100%; height: 100%; margin: 0; }
+.vl-drawer .modal-content { height: 100%; border: 0; border-radius: 0; }
+.vl-drawer .modal-body { overflow-y: auto; }
+.vl-detail th { color: #64748b; font-weight: 400; width: 40%; }
+
+/* Login dividido em dois */
+.vl-login { display: flex; min-height: 100vh; }
+.vl-login-brand {
+    flex: 3; display: flex; flex-direction: column; justify-content: space-between;
+    padding: 60px; background: #0f766e; color: #fff;
+}
+.vl-login-brand h1 { font-size: 48px; }
+.vl-login-form { flex: 2; display: flex; align-items: center; justify-content: center; padding: 24px; background: #f8fafc; }
+.vl-login-form .card { width: 100%; max-width: 440px; }
+.vl-tag { border: 1px solid rgba(255, 255, 255, .5); border-radius: 6px; padding: 2px 10px; font-size: 13px; }
+@media (max-width: 768px) { .vl-login-brand { display: none; } }
+```
+
+Há ainda um ficheiro vazio criado por engano. Apaga-o:
+
+```bash
+git rm backend/views/layouts/main.ph
+```
+
+**Verificar:** http://localhost:8010/index.php?r=event/index mostra os eventos, e o painel *Ver* abre à direita.
+
+Guarda este estado e abre um ramo novo:
+
+```bash
+git add -A . ../Docs/diario-pair-programming.md
+```
+
+```bash
+git commit -m "fix(backend): events list and back-office styles"
+```
+
+```bash
+git switch -c feat/users-crud
+```
+
+---
+
+### Passo 1 — Tabela `user_details` (migration)
+
+Cria o ficheiro da migration com a ferramenta do Yii (responde `yes`):
+
+```bash
+cleanserve php yii migrate/create create_user_details_table
+```
+
+Abre o ficheiro novo em `console/migrations/` (`m..._create_user_details_table.php`). Apaga tudo o que está **entre as chavetas da classe** e cola isto:
+
+```php
+    public function safeUp()
+    {
+        $this->createTable('{{%user_details}}', [
+            'id' => $this->primaryKey(),
+            'user_id' => $this->integer()->notNull()->unique(),
+            'name' => $this->string(100)->notNull(),
+            'account_type' => $this->string(15)->notNull()->defaultValue('VOLUNTEER'),
+            'birth_date' => $this->date(),
+            'skills' => $this->string(255),
+            'description' => $this->string(500),
+            'website' => $this->string(255),
+            'location' => $this->string(150),
+            'email_verified' => $this->boolean()->notNull()->defaultValue(false),
+            'account_status' => $this->string(15)->notNull()->defaultValue('PENDING'),
+            'rejection_reason' => $this->string(255),
+            'suspended_until' => $this->dateTime(),
+            'suspension_reason' => $this->string(255),
+            'last_login_at' => $this->dateTime(),
+            'created_at' => $this->integer()->notNull(),
+            'updated_at' => $this->integer()->notNull(),
+        ]);
+        $this->addForeignKey('fk-user_details-user_id', '{{%user_details}}', 'user_id', '{{%user}}', 'id', 'CASCADE');
+
+        // um perfil para cada conta que já existe
+        $companies = ['maria@horizonte.pt', 'pedro@gruposol.pt', 'rita@refoodleiria.pt'];
+        $users = (new \yii\db\Query())->from('{{%user}}')->all($this->db);
+
+        foreach ($users as $user) {
+            $isAdmin = $user['username'] === $user['email']; // criado com yii admin/create
+            $type = in_array($user['email'], $companies, true) ? 'COMPANY' : 'VOLUNTEER';
+            $row = [
+                'user_id' => $user['id'],
+                'name' => $isAdmin ? 'Sys Admin' : $user['username'],
+                'account_type' => $isAdmin ? 'ADMIN' : $type,
+                'account_status' => 'APPROVED',
+                'created_at' => time(),
+                'updated_at' => time(),
+            ];
+
+            if ($user['email'] === 'pedro@gruposol.pt') {
+                $row['account_status'] = 'PENDING';
+            }
+
+            if ($user['email'] === 'joao.pereira@email.pt') {
+                $row['account_status'] = 'SUSPENDED';
+                $row['suspended_until'] = date('Y-m-d H:i:s', strtotime('+30 days'));
+                $row['suspension_reason'] = 'Conta de demonstração suspensa.';
+            }
+
+            $this->insert('{{%user_details}}', $row);
+        }
+    }
+
+    public function safeDown()
+    {
+        $this->dropTable('{{%user_details}}');
+    }
+```
+
+- `safeUp` cria a tabela, liga-a à `user` (chave estrangeira) e cria um perfil para cada conta que já existe.
+- `safeDown` desfaz: apaga a tabela.
+- Uma conta em que o username é igual ao email foi criada com `yii admin/create`, por isso fica como Administrador.
+
+```bash
+cleanserve php yii migrate
+```
+
+**Verificar:** `1 migration was applied`.
+
+---
+
+### Passo 2 — Fuso horário
+
+`web/common/config/main.php` (ficheiro completo; só se acrescenta a linha `timeZone`)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+return [
+    'name' => 'VolLink', // App name
+    'language' => 'pt-PT', // Yii2 language
+    'timeZone' => 'Europe/Lisbon',
+    'bootstrap' => [
+        \common\bootstrap\MailerBootstrap::class,
+    ],
+    'aliases' => [
+        '@bower' => '@vendor/bower-asset',
+        '@npm'   => '@vendor/npm-asset',
+    ],
+    'vendorPath' => dirname(dirname(__DIR__)) . '/vendor',
+    'components' => [
+        'cache' => [
+            'class' => \yii\caching\FileCache::class,
+        ],
+    ],
+];
+```
+
+Sem isto, as horas do último login e da suspensão ficavam em UTC.
+
+---
+
+### Passo 3 — Modelo `UserDetails`, com o Gii
+
+1. Abre http://localhost:8010/index.php?r=gii/default/view&id=model
+2. **Table Name:** `user_details`
+3. **Model Class Name:** o campo enche-se sozinho com um monte de `<script>...`. É um defeito do CleanServe (junta o código do *hot reload* às respostas que o Gii pede em segundo plano). Apaga tudo e escreve `UserDetails`.
+4. **Namespace:** `common\models`
+5. **Preview** e depois **Generate**.
+
+Abre o `web/common/models/UserDetails.php` que o Gii criou, vê o que ele gerou (propriedades, `rules()`, relação `getUser()`) e substitui-o por esta versão (ficheiro completo):
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace common\models;
+
+use yii\behaviors\TimestampBehavior;
+use yii\db\ActiveQuery;
+use yii\db\ActiveRecord;
+
+/**
+ * Perfil do utilizador (relação 1:1 com user).
+ *
+ * @property int $id
+ * @property int $user_id
+ * @property string $name
+ * @property string $account_type
+ * @property string $account_status
+ * @property string|null $suspended_until
+ * @property string|null $suspension_reason
+ * @property string|null $last_login_at
+ */
+class UserDetails extends ActiveRecord
+{
+    public const TYPE_VOLUNTEER = 'VOLUNTEER';
+    public const TYPE_COMPANY = 'COMPANY';
+    public const TYPE_ADMIN = 'ADMIN';
+
+    public const STATUS_PENDING = 'PENDING';
+    public const STATUS_APPROVED = 'APPROVED';
+    public const STATUS_REJECTED = 'REJECTED';
+    public const STATUS_SUSPENDED = 'SUSPENDED';
+
+    public static function tableName(): string
+    {
+        return '{{%user_details}}';
+    }
+
+    public function behaviors(): array
+    {
+        return [
+            TimestampBehavior::class,
+        ];
+    }
+
+    public function rules(): array
+    {
+        return [
+            [['user_id', 'name'], 'required'],
+            ['name', 'string', 'max' => 100],
+            ['account_type', 'in', 'range' => array_keys(self::typeLabels())],
+            ['account_status', 'in', 'range' => [
+                self::STATUS_PENDING,
+                self::STATUS_APPROVED,
+                self::STATUS_REJECTED,
+                self::STATUS_SUSPENDED,
+            ]],
+            ['suspension_reason', 'string', 'max' => 255],
+        ];
+    }
+
+    public static function typeLabels(): array
+    {
+        return [
+            self::TYPE_VOLUNTEER => 'Voluntário',
+            self::TYPE_COMPANY => 'Empresa',
+            self::TYPE_ADMIN => 'Administrador',
+        ];
+    }
+
+    public function getUser(): ActiveQuery
+    {
+        return $this->hasOne(User::class, ['id' => 'user_id']);
+    }
+
+    /** Reativa as contas cuja suspensão já acabou. */
+    public static function endExpiredSuspensions(): void
+    {
+        $ids = self::find()
+            ->select('user_id')
+            ->where(['account_status' => self::STATUS_SUSPENDED])
+            ->andWhere(['<=', 'suspended_until', date('Y-m-d H:i:s')])
+            ->column();
+
+        if ($ids === []) {
+            return;
+        }
+
+        // só passa de inativo para ativo: uma conta eliminada continua eliminada
+        User::updateAll(['status' => User::STATUS_ACTIVE], ['id' => $ids, 'status' => User::STATUS_INACTIVE]);
+        self::updateAll(
+            ['account_status' => self::STATUS_APPROVED, 'suspended_until' => null, 'suspension_reason' => null],
+            ['user_id' => $ids],
+        );
+    }
+}
+```
+
+- As constantes evitam escrever `'SUSPENDED'` à mão em vários sítios.
+- `endExpiredSuspensions()` reativa as contas cuja suspensão já passou.
+
+---
+
+### Passo 4 — Ligar o `User` ao perfil e registar o login
+
+Em `web/common/models/User.php`, cola este bloco **antes da última chaveta `}`** do ficheiro (não apagues nada):
+
+```php
+    public function getDetails(): \yii\db\ActiveQuery
+    {
+        return $this->hasOne(UserDetails::class, ['user_id' => 'id']);
+    }
+
+    /** Nome do perfil; sem perfil, o username. */
+    public function getName(): string
+    {
+        return $this->details?->name ?? $this->username;
+    }
+
+    /** Estado para mostrar no back-office. */
+    public function getStateLabel(): string
+    {
+        if ($this->status === self::STATUS_ACTIVE) {
+            return 'Ativo';
+        }
+
+        return match ($this->details?->account_status) {
+            UserDetails::STATUS_SUSPENDED => 'Suspenso',
+            UserDetails::STATUS_PENDING => 'Pendente',
+            UserDetails::STATUS_REJECTED => 'Rejeitado',
+            default => 'Inativo',
+        };
+    }
+```
+
+`web/common/models/LoginForm.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace common\models;
+
+use Yii;
+use yii\base\Model;
+
+/**
+ * Login form
+ */
+class LoginForm extends Model
+{
+    public string $username = '';
+    public string $password = '';
+    public bool $rememberMe = true;
+    private User|null $_user = null;
+
+    public function rules(): array
+    {
+        return [
+            [['username', 'password'], 'required'],
+            ['rememberMe', 'boolean'],
+            ['password', 'validatePassword'],
+        ];
+    }
+
+    public function attributeLabels(): array
+    {
+        return [
+            'username' => 'Email',
+            'password' => 'Palavra-passe',
+        ];
+    }
+
+    public function validatePassword(string $attribute, array|null $params): void
+    {
+        if (!$this->hasErrors()) {
+            $user = $this->getUser();
+
+            if (!$user || !$user->validatePassword($this->password)) {
+                $this->addError($attribute, 'Email ou palavra-passe incorretos.');
+            }
+        }
+    }
+
+    public function login(): bool
+    {
+        if (!$this->validate()) {
+            return false;
+        }
+
+        $user = $this->getUser();
+
+        if (!Yii::$app->user->login($user, $this->rememberMe ? 3600 * 24 * 30 : 0)) {
+            return false;
+        }
+
+        UserDetails::updateAll(['last_login_at' => date('Y-m-d H:i:s')], ['user_id' => $user->id]);
+
+        return true;
+    }
+
+    protected function getUser(): User|null
+    {
+        if ($this->_user === null) {
+            UserDetails::endExpiredSuspensions();
+            $this->_user = User::findByUsername($this->username);
+        }
+
+        return $this->_user;
+    }
+}
+```
+
+Muda duas coisas: antes de procurar o utilizador, levanta as suspensões que já acabaram; depois de entrar, grava a data em `last_login_at`.
+
+---
+
+### Passo 5 — O comando que cria administradores
+
+`web/console/controllers/AdminController.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace console\controllers;
+
+use common\models\User;
+use common\models\UserDetails;
+use yii\console\Controller;
+use yii\console\ExitCode;
+
+/**
+ * Contas de administrador do back-office.
+ */
+class AdminController extends Controller
+{
+    /**
+     * Cria uma conta de administrador.
+     * Uso: php yii admin/create admin@vollink.pt "palavra-passe"
+     */
+    public function actionCreate(string $email, string $password): int
+    {
+        if (strlen($password) < 8 || User::find()->where(['email' => $email])->exists()) {
+            $this->stderr("Palavra-passe com menos de 8 caracteres ou email já usado.\n");
+            return ExitCode::DATAERR;
+        }
+
+        $user = new User();
+        $user->username = $email; // o login do template procura pelo username
+        $user->email = $email;
+        $user->status = User::STATUS_ACTIVE;
+        $user->setPassword($password);
+        $user->generateAuthKey();
+        $user->save(false);
+
+        $details = new UserDetails();
+        $details->user_id = $user->id;
+        $details->name = 'Sys Admin';
+        $details->account_type = UserDetails::TYPE_ADMIN;
+        $details->account_status = UserDetails::STATUS_APPROVED;
+        $details->save(false);
+
+        $this->stdout("Conta criada: $email\n");
+        return ExitCode::OK;
+    }
+}
+```
+
+Agora cria também o perfil, e o `return` voltou para dentro do `if`.
+
+---
+
+### Passo 6 — Formulários e pesquisa do back-office
+
+`web/backend/helpers/Ui.php` (ficheiro completo; há cores para Pendente, Suspenso e Rejeitado)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\helpers;
+
+use yii\helpers\Html;
+
+// Código que se repete no back-office
+class Ui
+{
+    /** Etiqueta colorida de um estado. */
+    public static function badge(string $status): string
+    {
+        $colors = [
+            'Ativo' => 'green', 'Publicado' => 'green', 'APPROVED' => 'green',
+            'Pendente' => 'amber', 'PENDING' => 'amber',
+            'Suspenso' => 'red', 'Rejeitado' => 'red',
+            'Cancelado' => 'red', 'REJECTED' => 'red', 'SUSPENDED' => 'red',
+            'Concluído' => 'blue',
+        ];
+        return Html::tag('span', '&bull; ' . Html::encode($status), ['class' => 'vl-badge vl-' . ($colors[$status] ?? 'gray')]);
+    }
+
+    /** "Ana Silva" -> círculo com "AS" */
+    public static function avatar(string $name): string
+    {
+        $words = explode(' ', $name);
+        $initials = mb_substr($words[0], 0, 1) . mb_substr($words[1] ?? '', 0, 1);
+        return Html::tag('span', Html::encode(mb_strtoupper($initials)), ['class' => 'vl-avatar mr-2']);
+    }
+
+    /** Avatar seguido do nome, para as tabelas. */
+    public static function person(string $name): string
+    {
+        return self::avatar($name) . Html::encode($name);
+    }
+}
+```
+
+Cria `web/backend/models/UserForm.php`: é o formulário de **criar e editar**. Só aceita os quatro campos que vês, por isso ninguém consegue mudar o `status` ou a `auth_key` por um pedido forjado.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\models;
+
+use common\models\User;
+use common\models\UserDetails;
+use Yii;
+use yii\base\Model;
+
+/**
+ * Formulário de criar e editar utilizadores (tabelas user e user_details).
+ */
+class UserForm extends Model
+{
+    public string $name = '';
+    public string $email = '';
+    public string $account_type = UserDetails::TYPE_VOLUNTEER;
+    public string $password = '';
+
+    private User $user;
+
+    public function __construct(?User $user = null, array $config = [])
+    {
+        $this->user = $user ?? new User();
+
+        if (!$this->user->isNewRecord) {
+            $this->name = $this->user->name;
+            $this->email = $this->user->email;
+            $this->account_type = $this->user->details?->account_type ?? UserDetails::TYPE_VOLUNTEER;
+        }
+
+        parent::__construct($config);
+    }
+
+    public function rules(): array
+    {
+        return [
+            [['name', 'email'], 'trim'],
+            [['name', 'email', 'account_type'], 'required'],
+            ['name', 'string', 'max' => 100],
+            ['email', 'email'],
+            ['email', 'string', 'max' => 255],
+            ['email', 'validateEmail'],
+            ['account_type', 'in', 'range' => array_keys(UserDetails::typeLabels())],
+            // só é obrigatória ao criar; ao editar, vazia mantém a atual
+            ['password', 'required', 'when' => fn () => $this->user->isNewRecord, 'enableClientValidation' => false],
+            ['password', 'string', 'min' => Yii::$app->params['user.passwordMinLength']],
+        ];
+    }
+
+    public function attributeLabels(): array
+    {
+        return [
+            'name' => 'Nome',
+            'email' => 'Email',
+            'account_type' => 'Tipo de conta',
+            'password' => 'Palavra-passe',
+        ];
+    }
+
+    /** O email não pode ser de outra conta (o login usa o username). */
+    public function validateEmail(string $attribute): void
+    {
+        $query = User::find()->where(['or', ['email' => $this->email], ['username' => $this->email]]);
+
+        if (!$this->user->isNewRecord) {
+            $query->andWhere(['!=', 'id', $this->user->id]);
+        }
+
+        if ($query->exists()) {
+            $this->addError($attribute, 'Este email já está registado.');
+        }
+    }
+
+    public function save(): bool
+    {
+        if (!$this->validate()) {
+            return false;
+        }
+
+        // duas tabelas: ou grava as duas ou nenhuma
+        $transaction = Yii::$app->db->beginTransaction();
+
+        try {
+            $user = $this->user;
+
+            if ($user->isNewRecord) {
+                $user->status = User::STATUS_ACTIVE;
+                $user->username = $this->email;
+            } elseif ($user->username === $user->email) {
+                $user->username = $this->email;
+            }
+
+            $user->email = $this->email;
+
+            if ($this->password !== '') {
+                $user->setPassword($this->password);
+
+                // termina o "lembrar-me" da conta, menos se for a tua
+                if ($user->id !== Yii::$app->user->id) {
+                    $user->generateAuthKey();
+                }
+            }
+
+            $user->save(false);
+
+            $details = $user->details ?? new UserDetails([
+                'user_id' => $user->id,
+                'account_status' => UserDetails::STATUS_APPROVED,
+            ]);
+            $details->name = $this->name;
+            $details->account_type = $this->account_type;
+            $details->save(false);
+
+            $transaction->commit();
+        } catch (\Throwable $e) {
+            $transaction->rollBack();
+            throw $e;
+        }
+
+        return true;
+    }
+}
+```
+
+Cria `web/backend/models/SuspendForm.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\models;
+
+use common\models\User;
+use common\models\UserDetails;
+use Yii;
+use yii\base\Model;
+
+/**
+ * Suspensão de um utilizador, com motivo e duração (RF-BO-03).
+ */
+class SuspendForm extends Model
+{
+    public string $reason = '';
+    public string $days = '7';
+
+    public function rules(): array
+    {
+        return [
+            ['reason', 'trim'],
+            [['reason', 'days'], 'required'],
+            ['reason', 'string', 'max' => 255],
+            ['days', 'integer', 'min' => 1, 'max' => 365],
+        ];
+    }
+
+    public function attributeLabels(): array
+    {
+        return [
+            'reason' => 'Motivo',
+            'days' => 'Duração (dias)',
+        ];
+    }
+
+    public function apply(User $user): bool
+    {
+        if (!$this->validate()) {
+            return false;
+        }
+
+        $transaction = Yii::$app->db->beginTransaction();
+
+        try {
+            $user->status = User::STATUS_INACTIVE; // deixa de conseguir entrar
+            $user->save(false);
+
+            $details = $user->details ?? new UserDetails(['user_id' => $user->id, 'name' => $user->username]);
+            $details->account_status = UserDetails::STATUS_SUSPENDED;
+            $details->suspension_reason = $this->reason;
+            $details->suspended_until = date('Y-m-d H:i:s', strtotime("+{$this->days} days"));
+            $details->save(false);
+
+            $transaction->commit();
+        } catch (\Throwable $e) {
+            $transaction->rollBack();
+            throw $e;
+        }
+
+        return true;
+    }
+}
+```
+
+`web/backend/models/UserSearch.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\models;
+
+use common\models\User;
+use common\models\UserDetails;
+use yii\base\Model;
+use yii\data\ActiveDataProvider;
+
+/**
+ * Pesquisa e filtro da lista de utilizadores.
+ */
+class UserSearch extends User
+{
+    /** Texto da caixa de pesquisa (nome ou email). */
+    public ?string $q = null;
+
+    /** Estado escolhido na lista. */
+    public ?string $state = null;
+
+    public function rules(): array
+    {
+        return [
+            [['q', 'state'], 'string'],
+        ];
+    }
+
+    public function scenarios(): array
+    {
+        return Model::scenarios();
+    }
+
+    public static function states(): array
+    {
+        return [
+            'active' => 'Ativo',
+            'inactive' => 'Inativo',
+            'suspended' => 'Suspenso',
+            'pending' => 'Pendente',
+        ];
+    }
+
+    public function search(array $params): ActiveDataProvider
+    {
+        UserDetails::endExpiredSuspensions();
+
+        // os eliminados (soft delete) nunca aparecem
+        $query = User::find()
+            ->joinWith('details')
+            ->where(['!=', 'user.status', User::STATUS_DELETED])
+            ->orderBy(['user.id' => SORT_ASC]);
+
+        $dataProvider = new ActiveDataProvider([
+            'query' => $query,
+            'pagination' => ['pageSize' => 10],
+            'sort' => false,
+        ]);
+
+        $this->load($params, '');
+
+        if (!$this->validate()) {
+            return $dataProvider;
+        }
+
+        $query->andFilterWhere([
+            'or',
+            ['like', 'user_details.name', $this->q],
+            ['like', 'user.email', $this->q],
+        ]);
+
+        $special = [UserDetails::STATUS_SUSPENDED, UserDetails::STATUS_PENDING];
+
+        switch ($this->state) {
+            case 'active':
+                $query->andWhere(['user.status' => User::STATUS_ACTIVE]);
+                break;
+            case 'suspended':
+                $query->andWhere([
+                    'user.status' => User::STATUS_INACTIVE,
+                    'user_details.account_status' => UserDetails::STATUS_SUSPENDED,
+                ]);
+                break;
+            case 'pending':
+                $query->andWhere([
+                    'user.status' => User::STATUS_INACTIVE,
+                    'user_details.account_status' => UserDetails::STATUS_PENDING,
+                ]);
+                break;
+            case 'inactive':
+                $query->andWhere(['user.status' => User::STATUS_INACTIVE])
+                    ->andWhere(['or',
+                        ['user_details.account_status' => null],
+                        ['not in', 'user_details.account_status', $special],
+                    ]);
+                break;
+        }
+
+        return $dataProvider;
+    }
+}
+```
+
+---
+
+### Passo 7 — Controller
+
+`web/backend/controllers/UserController.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use backend\models\SuspendForm;
+use backend\models\UserForm;
+use backend\models\UserSearch;
+use common\models\User;
+use common\models\UserDetails;
+use Yii;
+use yii\filters\AccessControl;
+use yii\filters\VerbFilter;
+use yii\web\Controller;
+use yii\web\NotFoundHttpException;
+use yii\web\Response;
+
+class UserController extends Controller
+{
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    ['allow' => true, 'roles' => ['@']],
+                ],
+            ],
+            'verbs' => [
+                'class' => VerbFilter::class,
+                'actions' => [
+                    'toggle' => ['POST'],
+                    'delete' => ['POST'],
+                ],
+            ],
+        ];
+    }
+
+    public function actionIndex(): string
+    {
+        $searchModel = new UserSearch();
+        $dataProvider = $searchModel->search(Yii::$app->request->queryParams);
+
+        return $this->render('index', [
+            'searchModel' => $searchModel,
+            'dataProvider' => $dataProvider,
+        ]);
+    }
+
+    public function actionCreate(): string|Response
+    {
+        $model = new UserForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->save()) {
+            Yii::$app->session->setFlash('success', 'Utilizador criado.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('create', ['model' => $model]);
+    }
+
+    public function actionUpdate(int $id): string|Response
+    {
+        $model = new UserForm($this->findModel($id));
+
+        if ($model->load(Yii::$app->request->post()) && $model->save()) {
+            Yii::$app->session->setFlash('success', 'Utilizador atualizado.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('update', ['model' => $model]);
+    }
+
+    public function actionSuspend(int $id): string|Response
+    {
+        $user = $this->findModel($id);
+
+        if ($this->isSelf($user)) {
+            return $this->redirect(['index']);
+        }
+
+        $model = new SuspendForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->apply($user)) {
+            Yii::$app->session->setFlash('success', 'Utilizador suspenso.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('suspend', ['model' => $model, 'user' => $user]);
+    }
+
+    /** Ativa ou desativa uma conta. */
+    public function actionToggle(int $id): Response
+    {
+        $user = $this->findModel($id);
+
+        if ($this->isSelf($user)) {
+            return $this->redirect(['index']);
+        }
+
+        if ($user->status === User::STATUS_ACTIVE) {
+            $user->status = User::STATUS_INACTIVE;
+        } else {
+            $user->status = User::STATUS_ACTIVE;
+            // ativar também levanta a suspensão ou o estado pendente
+            UserDetails::updateAll(
+                ['account_status' => UserDetails::STATUS_APPROVED, 'suspended_until' => null, 'suspension_reason' => null],
+                ['user_id' => $user->id],
+            );
+        }
+
+        $user->save(false);
+        Yii::$app->session->setFlash('success', 'Estado alterado.');
+
+        return $this->redirect(['index']);
+    }
+
+    public function actionDelete(int $id): Response
+    {
+        $user = $this->findModel($id);
+
+        if (!$this->isSelf($user)) {
+            $user->delete(); // soft delete, ver common/models/User.php
+            Yii::$app->session->setFlash('success', 'Utilizador eliminado.');
+        }
+
+        return $this->redirect(['index']);
+    }
+
+    /** Impede que mexas no estado da tua própria conta. */
+    private function isSelf(User $user): bool
+    {
+        if ($user->id !== Yii::$app->user->id) {
+            return false;
+        }
+
+        Yii::$app->session->setFlash('error', 'Não podes fazer isso à tua própria conta.');
+
+        return true;
+    }
+
+    protected function findModel(int $id): User
+    {
+        $model = User::find()
+            ->where(['id' => $id])
+            ->andWhere(['!=', 'status', User::STATUS_DELETED])
+            ->one();
+
+        if ($model === null) {
+            throw new NotFoundHttpException('Utilizador não encontrado.');
+        }
+
+        return $model;
+    }
+}
+```
+
+- `create`, `update` e `suspend` mostram o formulário e, quando é enviado, gravam.
+- `toggle` e `delete` só aceitam **POST** (`VerbFilter`).
+- `isSelf` impede que te desatives, suspendas ou elimines a ti.
+
+---
+
+### Passo 8 — Vistas
+
+`web/backend/views/user/index.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\UserSearch $searchModel */
+/** @var yii\data\ActiveDataProvider $dataProvider */
+
+use backend\helpers\Ui;
+use backend\models\UserSearch;
+use common\models\User;
+use common\models\UserDetails;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Utilizadores';
+$this->params['subtitle'] = 'Gerir contas de voluntários e empresas';
+
+$type = fn (User $user) => UserDetails::typeLabels()[$user->details?->account_type] ?? '—';
+$when = fn (?string $value) => $value === null ? '—' : date('d/m/Y H:i', strtotime($value));
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['user/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-6">
+            <?= Html::textInput('q', $searchModel->q, ['class' => 'form-control', 'placeholder' => 'Pesquisar por nome ou email']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('state', $searchModel->state, UserSearch::states(), ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::a('Novo utilizador', ['create'], ['class' => 'btn btn-outline-secondary btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhum utilizador encontrado.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Nome', 'format' => 'raw', 'value' => fn (User $user) => Ui::person($user->name)],
+                ['label' => 'Email', 'value' => 'email'],
+                ['label' => 'Tipo', 'value' => $type],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (User $user) => Ui::badge($user->stateLabel)],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn (User $user) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#user-' . $user->id],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $user) : ?>
+    <?php
+    $suspended = $user->stateLabel === 'Suspenso';
+    $footer = Html::a('Editar', ['update', 'id' => $user->id], ['class' => 'btn btn-outline-secondary']);
+
+    if ($user->id !== Yii::$app->user->id) {
+        $footer = Html::a('Eliminar', ['delete', 'id' => $user->id], [
+                'class' => 'btn btn-link text-danger mr-auto',
+                'data' => ['method' => 'post', 'confirm' => 'Eliminar este utilizador?'],
+            ])
+            . $footer
+            . Html::a($user->status === User::STATUS_ACTIVE ? 'Desativar' : 'Ativar', ['toggle', 'id' => $user->id], [
+                'class' => 'btn btn-outline-secondary',
+                'data' => ['method' => 'post'],
+            ])
+            . ($suspended ? '' : Html::a('Suspender', ['suspend', 'id' => $user->id], ['class' => 'btn btn-danger']));
+    }
+    ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'user-' . $user->id,
+        'header' => Ui::avatar($user->name)
+            . '<div class="mr-auto ml-2"><h5 class="mb-0">' . Html::encode($user->name) . ' ' . Ui::badge($user->stateLabel) . '</h5>'
+            . '<small class="text-muted">' . Html::encode($user->email) . '</small></div>',
+        'body' => DetailView::widget([
+            'model' => $user,
+            'options' => ['class' => 'table vl-detail'],
+            'attributes' => [
+                ['label' => 'Tipo', 'value' => $type($user)],
+                ['label' => 'Data de registo', 'value' => date('d/m/Y', $user->created_at)],
+                ['label' => 'Último login', 'value' => $when($user->details?->last_login_at)],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => Ui::badge($user->stateLabel)],
+                ['label' => 'Motivo', 'value' => $user->details?->suspension_reason, 'visible' => $suspended],
+                ['label' => 'Suspenso até', 'value' => $when($user->details?->suspended_until), 'visible' => $suspended],
+            ],
+        ]),
+        'footer' => $footer,
+    ]) ?>
+<?php endforeach ?>
+```
+
+Cria `web/backend/views/user/_form.php` (o formulário partilhado por criar e editar):
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\UserForm $model */
+/** @var string $hint ajuda do campo da palavra-passe */
+
+use common\models\UserDetails;
+use yii\bootstrap4\ActiveForm;
+use yii\helpers\Html;
+
+?>
+<div class="card">
+    <div class="card-body">
+        <?php $form = ActiveForm::begin(); ?>
+
+        <?= $form->field($model, 'name')->textInput(['maxlength' => 100]) ?>
+        <?= $form->field($model, 'email')->input('email') ?>
+        <?= $form->field($model, 'account_type')->dropDownList(UserDetails::typeLabels()) ?>
+        <?= $form->field($model, 'password')->passwordInput(['value' => ''])->hint($hint) ?>
+
+        <?= Html::submitButton('Guardar', ['class' => 'btn btn-teal']) ?>
+        <?= Html::a('Cancelar', ['index'], ['class' => 'btn btn-link']) ?>
+
+        <?php ActiveForm::end(); ?>
+    </div>
+</div>
+```
+
+Cria `web/backend/views/user/create.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\UserForm $model */
+
+$this->title = 'Novo utilizador';
+$this->params['subtitle'] = 'Criar uma conta';
+?>
+<?= $this->render('_form', ['model' => $model, 'hint' => 'Pelo menos 8 caracteres.']) ?>
+```
+
+Cria `web/backend/views/user/update.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\UserForm $model */
+
+$this->title = 'Editar utilizador';
+$this->params['subtitle'] = $model->email;
+?>
+<?= $this->render('_form', ['model' => $model, 'hint' => 'Deixa vazio para manter a atual.']) ?>
+```
+
+Cria `web/backend/views/user/suspend.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\SuspendForm $model */
+/** @var common\models\User $user */
+
+use yii\bootstrap4\ActiveForm;
+use yii\helpers\Html;
+
+$this->title = 'Suspender utilizador';
+$this->params['subtitle'] = $user->name . ' (' . $user->email . ')';
+?>
+<div class="card">
+    <div class="card-body">
+        <?php $form = ActiveForm::begin(); ?>
+
+        <?= $form->field($model, 'reason')->textarea(['rows' => 3, 'maxlength' => 255]) ?>
+        <?= $form->field($model, 'days')->input('number', ['min' => 1, 'max' => 365]) ?>
+
+        <?= Html::submitButton('Suspender', ['class' => 'btn btn-danger']) ?>
+        <?= Html::a('Cancelar', ['index'], ['class' => 'btn btn-link']) ?>
+
+        <?php ActiveForm::end(); ?>
+    </div>
+</div>
+```
+
+---
+
+### Passo 9 — Testar no browser
+
+Em http://localhost:8010, abre **Utilizadores**:
+
+1. A lista mostra o **Tipo**; o João Pereira aparece *Suspenso* e o Pedro Santos *Pendente*.
+2. **Novo utilizador:** nome `Teste`, email `teste@email.pt`, palavra-passe com 8 ou mais caracteres. Aparece *Ativo*.
+3. Tenta criar outro com o mesmo email: tem de dizer *Este email já está registado*.
+4. **Ver → Editar:** muda o nome e guarda, deixando a palavra-passe vazia.
+5. **Ver → Suspender:** escreve um motivo e 3 dias. Numa janela privada, tenta entrar com `teste@email.pt`: tem de ser recusado.
+6. **Ver → Ativar** e volta a tentar: agora entra. No painel dele já aparece o **Último login**.
+7. **Ver → Eliminar:** desaparece da lista, mas a linha continua na base de dados:
+
+```bash
+docker exec cleanserve-web-mysql-1 sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SELECT id, email, status FROM vollink.user"'
+```
+
+Tem de aparecer `teste@email.pt` com `status` 0.
+
+No painel da **tua** conta só há o botão *Editar*.
+
+---
+
+### Passo 10 — Guardar
+
+```bash
+git add -A . ../Docs/diario-pair-programming.md
+```
+
+```bash
+git commit -m "feat(backend): complete users CRUD with soft delete and suspension"
+```
+
+### Notas
+
+- Um email de uma conta eliminada continua ocupado (a linha existe).
+- *Ativar* uma conta pendente também a aprova.
+- O *Novo utilizador*, o *Editar* e o *Eliminar* não estão nos mockups, mas o CRUD completo exige-os.
+- Quando fizermos os testes, a base de dados de testes também vai precisar desta migration.
+- **A seguir:** RBAC (`accessBackoffice`), depois a validação de empresas e a moderação de eventos com dados reais.

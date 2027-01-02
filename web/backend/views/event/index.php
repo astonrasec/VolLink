@@ -13,16 +13,17 @@ use yii\grid\GridView;
 use yii\helpers\Html;
 use yii\widgets\DetailView;
 
-$this->title = 'Empresas';
-$this->params['subtitle'] = 'Validar organizações e consultar contas';
+$this->title = 'Eventos';
+$this->params['subtitle'] = 'Consultar e moderar eventos da plataforma';
 
-$states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJECTED', 'SUSPENDED' => 'SUSPENDED'];
+$names = ['Publicado', 'Rascunho', 'Cancelado', 'Concluído', 'Arquivado'];
+$states = array_combine($names, $names);
 ?>
 <div class="card">
     <div class="card-body">
-        <?= Html::beginForm(['company/index'], 'get', ['class' => 'form-row']) ?>
+        <?= Html::beginForm(['event/index'], 'get', ['class' => 'form-row']) ?>
         <div class="col-md-8">
-            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar empresa ou email']) ?>
+            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar evento']) ?>
         </div>
         <div class="col-md-2">
             <?= Html::dropDownList('status', $status, $states, ['class' => 'form-control', 'prompt' => 'Todos']) ?>
@@ -40,19 +41,20 @@ $states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJE
             'dataProvider' => $dataProvider,
             'layout' => "{items}\n{summary}\n{pager}",
             'summary' => 'A mostrar {begin}–{end} de {totalCount}',
-            'emptyText' => 'Nenhuma empresa encontrada.',
+            'emptyText' => 'Nenhum evento encontrado.',
             'tableOptions' => ['class' => 'table table-hover mb-0'],
             'pager' => ['class' => LinkPager::class],
             'columns' => [
-                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn ($m) => Ui::person($m['name'])],
-                ['label' => 'Email', 'value' => 'email'],
+                ['label' => 'Evento', 'value' => 'title'],
+                ['label' => 'Empresa', 'value' => 'company'],
                 ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                ['label' => 'Data', 'value' => 'date'],
                 [
                     'label' => 'Ação',
                     'format' => 'raw',
                     'value' => fn ($m) => Html::button('Ver', [
                         'class' => 'btn btn-outline-secondary btn-sm',
-                        'data' => ['toggle' => 'modal', 'target' => '#company-' . $m['id']],
+                        'data' => ['toggle' => 'modal', 'target' => '#event-' . $m['id']],
                     ]),
                 ],
             ],
@@ -60,26 +62,32 @@ $states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJE
     </div>
 </div>
 
-<?php foreach ($dataProvider->getModels() as $company) : ?>
+<?php foreach ($dataProvider->getModels() as $event) : ?>
     <?= $this->render('//layouts/_drawer', [
-        'id' => 'company-' . $company['id'],
-        'header' => Ui::avatar($company['name'])
-            . '<div class="mr-auto ml-2"><h5 class="mb-1">' . Html::encode($company['name']) . '</h5>'
-            . Ui::badge($company['status'])
-            . '<div class="small text-muted">' . Html::encode($company['email']) . '</div></div>',
-        'body' => '<h6 class="font-weight-bold">Informação da empresa</h6>'
-            . '<p class="text-muted">' . Html::encode($company['description']) . '</p>'
+        'id' => 'event-' . $event['id'],
+        'header' => '<div class="mr-auto"><h5 class="mb-0">' . Html::encode($event['title']) . ' ' . Ui::badge($event['status']) . '</h5>'
+            . '<small class="text-muted">' . Html::encode($event['company']) . '</small></div>',
+        'body' => '<h6 class="font-weight-bold">Descrição</h6>'
+            . '<p class="text-muted">Atividade de voluntariado aberta à comunidade, organizada por '
+            . Html::encode($event['company']) . '.</p>'
             . DetailView::widget([
-                'model' => $company,
+                'model' => $event,
                 'options' => ['class' => 'table vl-detail'],
                 'attributes' => [
-                    ['label' => 'Website', 'format' => 'raw', 'value' => Html::a(Html::encode($company['website']), 'https://' . $company['website'], ['target' => '_blank', 'rel' => 'noopener'])],
-                    ['label' => 'Localização', 'value' => $company['location']],
-                    ['label' => 'Data de registo', 'value' => $company['date']],
-                    ['label' => 'Estado', 'format' => 'raw', 'value' => Ui::badge($company['status'])],
+                    ['label' => 'Categoria', 'value' => 'Apoio comunitário'],
+                    ['label' => 'Localização', 'value' => 'Leiria'],
+                    ['label' => 'Início', 'value' => $event['date'] . ', 09:00'],
+                    ['label' => 'Fim', 'value' => $event['date'] . ', 13:00'],
+                    ['label' => 'Prazo de candidatura', 'value' => '22/11/2026'],
+                    ['label' => 'Capacidade', 'value' => '50 voluntários'],
+                    ['label' => 'Candidaturas', 'value' => '42'],
                 ],
-            ]),
-        'footer' => Html::a('Rejeitar', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']])
-            . Html::a('Validar', ['site/not-yet'], ['class' => 'btn btn-teal', 'data' => ['method' => 'post']]),
+            ])
+            . '<h6 class="font-weight-bold">Turnos</h6>'
+            . '<div class="border rounded p-3 d-flex justify-content-between align-items-center">'
+            . '<div><strong>Turno da manhã</strong><div class="small text-muted">09:00 — 13:00</div></div>'
+            . '<span class="small text-muted">24 vagas</span></div>',
+        'footer' => Html::a('Arquivar evento', ['site/not-yet'], ['class' => 'btn btn-outline-secondary', 'data' => ['method' => 'post']])
+            . Html::a('Cancelar evento', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']]),
     ]) ?>
 <?php endforeach ?>
