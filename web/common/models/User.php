@@ -226,4 +226,30 @@ class User extends ActiveRecord implements IdentityInterface
     {
         $this->password_reset_token = null;
     }
+    
+        public function getDetails(): \yii\db\ActiveQuery
+    {
+        return $this->hasOne(UserDetails::class, ['user_id' => 'id']);
+    }
+
+    /** Nome do perfil; sem perfil, o username. */
+    public function getName(): string
+    {
+        return $this->details?->name ?? $this->username;
+    }
+
+    /** Estado para mostrar no back-office. */
+    public function getStateLabel(): string
+    {
+        if ($this->status === self::STATUS_ACTIVE) {
+            return 'Ativo';
+        }
+
+        return match ($this->details?->account_status) {
+            UserDetails::STATUS_SUSPENDED => 'Suspenso',
+            UserDetails::STATUS_PENDING => 'Pendente',
+            UserDetails::STATUS_REJECTED => 'Rejeitado',
+            default => 'Inativo',
+        };
+    }
 }

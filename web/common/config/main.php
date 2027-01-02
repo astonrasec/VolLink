@@ -5,6 +5,7 @@ declare(strict_types=1);
 return [
     'name' => 'VolLink', // App name
     'language' => 'pt-PT', // Yii2 language
+    'timeZone' => 'Europe/Lisbon',
     'bootstrap' => [
         \common\bootstrap\MailerBootstrap::class,
     ],

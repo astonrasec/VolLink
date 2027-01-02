@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace backend\controllers;
 
+use backend\models\SuspendForm;
+use backend\models\UserForm;
 use backend\models\UserSearch;
 use common\models\User;
+use common\models\UserDetails;
 use Yii;
 use yii\filters\AccessControl;
 use yii\filters\VerbFilter;
@@ -45,18 +48,70 @@ class UserController extends Controller
         ]);
     }
 
+    public function actionCreate(): string|Response
+    {
+        $model = new UserForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->save()) {
+            Yii::$app->session->setFlash('success', 'Utilizador criado.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('create', ['model' => $model]);
+    }
+
+    public function actionUpdate(int $id): string|Response
+    {
+        $model = new UserForm($this->findModel($id));
+
+        if ($model->load(Yii::$app->request->post()) && $model->save()) {
+            Yii::$app->session->setFlash('success', 'Utilizador atualizado.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('update', ['model' => $model]);
+    }
+
+    public function actionSuspend(int $id): string|Response
+    {
+        $user = $this->findModel($id);
+
+        if ($this->isSelf($user)) {
+            return $this->redirect(['index']);
+        }
+
+        $model = new SuspendForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->apply($user)) {
+            Yii::$app->session->setFlash('success', 'Utilizador suspenso.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('suspend', ['model' => $model, 'user' => $user]);
+    }
+
     /** Ativa ou desativa uma conta. */
     public function actionToggle(int $id): Response
     {
         $user = $this->findModel($id);
 
-        if ($user->id === Yii::$app->user->id) {
-            Yii::$app->session->setFlash('error', 'Não podes desativar a tua própria conta.');
-        } else {
-            $user->status = $user->status === User::STATUS_ACTIVE ? User::STATUS_INACTIVE : User::STATUS_ACTIVE;
-            $user->save(false);
-            Yii::$app->session->setFlash('success', 'Estado alterado.');
+        if ($this->isSelf($user)) {
+            return $this->redirect(['index']);
         }
+
+        if ($user->status === User::STATUS_ACTIVE) {
+            $user->status = User::STATUS_INACTIVE;
+        } else {
+            $user->status = User::STATUS_ACTIVE;
+            // ativar também levanta a suspensão ou o estado pendente
+            UserDetails::updateAll(
+                ['account_status' => UserDetails::STATUS_APPROVED, 'suspended_until' => null, 'suspension_reason' => null],
+                ['user_id' => $user->id],
+            );
+        }
+
+        $user->save(false);
+        Yii::$app->session->setFlash('success', 'Estado alterado.');
 
         return $this->redirect(['index']);
     }
@@ -65,14 +120,24 @@ class UserController extends Controller
     {
         $user = $this->findModel($id);
 
-        if ($user->id === Yii::$app->user->id) {
-            Yii::$app->session->setFlash('error', 'Não podes eliminar a tua própria conta.');
-        } else {
+        if (!$this->isSelf($user)) {
             $user->delete(); // soft delete, ver common/models/User.php
             Yii::$app->session->setFlash('success', 'Utilizador eliminado.');
         }
 
         return $this->redirect(['index']);
+    }
+
+    /** Impede que mexas no estado da tua própria conta. */
+    private function isSelf(User $user): bool
+    {
+        if ($user->id !== Yii::$app->user->id) {
+            return false;
+        }
+
+        Yii::$app->session->setFlash('error', 'Não podes fazer isso à tua própria conta.');
+
+        return true;
     }
 
     protected function findModel(int $id): User

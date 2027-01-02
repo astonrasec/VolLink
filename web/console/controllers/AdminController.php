@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace console\controllers;
 
 use common\models\User;
+use common\models\UserDetails;
 use yii\console\Controller;
 use yii\console\ExitCode;
 
@@ -21,6 +22,7 @@ class AdminController extends Controller
     {
         if (strlen($password) < 8 || User::find()->where(['email' => $email])->exists()) {
             $this->stderr("Palavra-passe com menos de 8 caracteres ou email já usado.\n");
+            return ExitCode::DATAERR;
         }
 
         $user = new User();
@@ -31,7 +33,14 @@ class AdminController extends Controller
         $user->generateAuthKey();
         $user->save(false);
 
+        $details = new UserDetails();
+        $details->user_id = $user->id;
+        $details->name = 'Sys Admin';
+        $details->account_type = UserDetails::TYPE_ADMIN;
+        $details->account_status = UserDetails::STATUS_APPROVED;
+        $details->save(false);
+
         $this->stdout("Conta criada: $email\n");
-        return ExitCode::DATAERR;
+        return ExitCode::OK;
     }
 }

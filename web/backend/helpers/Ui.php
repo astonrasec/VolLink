@@ -14,7 +14,8 @@ class Ui
     {
         $colors = [
             'Ativo' => 'green', 'Publicado' => 'green', 'APPROVED' => 'green',
-            'PENDING' => 'amber',
+            'Pendente' => 'amber', 'PENDING' => 'amber',
+            'Suspenso' => 'red', 'Rejeitado' => 'red',
             'Cancelado' => 'red', 'REJECTED' => 'red', 'SUSPENDED' => 'red',
             'Concluído' => 'blue',
         ];
