@@ -59,6 +59,16 @@ class User extends ActiveRecord implements IdentityInterface
             ['status', 'in', 'range' => [self::STATUS_ACTIVE, self::STATUS_INACTIVE, self::STATUS_DELETED]],
         ];
     }
+    
+        /**
+     * Soft delete: a linha fica na base de dados, marcada como eliminada.
+     */
+    public function delete(): bool
+    {
+        $this->status = self::STATUS_DELETED;
+
+        return $this->save(false);
+    }
 
     /**
      * {@inheritdoc}

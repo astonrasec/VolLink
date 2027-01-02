@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace backend\controllers;
 
+use backend\models\SampleData;
 use common\models\LoginForm;
 use Yii;
+use yii\data\ArrayDataProvider;
 use yii\filters\AccessControl;
 use yii\filters\VerbFilter;
 use yii\web\Controller;
@@ -31,7 +33,7 @@ class SiteController extends Controller
                         'allow' => true,
                     ],
                     [
-                        'actions' => ['logout', 'index'],
+                        'actions' => ['logout', 'index', 'not-yet'],
                         'allow' => true,
                         'roles' => ['@'],
                     ],
@@ -41,6 +43,7 @@ class SiteController extends Controller
                 'class' => VerbFilter::class,
                 'actions' => [
                     'logout' => ['post'],
+                    'not-yet' => ['post'],
                 ],
             ],
         ];
@@ -54,6 +57,8 @@ class SiteController extends Controller
         return [
             'error' => [
                 'class' => ErrorAction::class,
+                // quem não fez login não vê o menu do back-office
+                'layout' => Yii::$app->user->isGuest ? 'blank' : 'main',
             ],
         ];
     }
@@ -65,7 +70,22 @@ class SiteController extends Controller
      */
     public function actionIndex(): string
     {
-        return $this->render('index');
+        $pending = array_filter(SampleData::companies(), fn (array $c) => $c['status'] === 'PENDING');
+
+        return $this->render('index', [
+            'companies' => new ArrayDataProvider(['allModels' => array_values($pending)]),
+            'events' => new ArrayDataProvider(['allModels' => array_slice(SampleData::events(), 0, 3)]),
+        ]);
+    }
+
+    /**
+     * Botões que só vão funcionar com a base de dados.
+     */
+    public function actionNotYet(): Response
+    {
+        Yii::$app->session->setFlash('info', 'Disponível depois de criarmos as tabelas.');
+
+        return $this->redirect(Yii::$app->request->referrer ?: ['site/index']);
     }
 
     /**
@@ -82,6 +102,7 @@ class SiteController extends Controller
         $this->layout = 'blank';
 
         $model = new LoginForm();
+        $model->rememberMe = false;
         if ($model->load(Yii::$app->request->post()) && $model->login()) {
             return $this->goBack();
         }

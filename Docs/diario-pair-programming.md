@@ -3025,3 +3025,1671 @@ git commit -m "feat(frontend): add front-office screens with sample data"
 Ficam sem uso, por agora, as views antigas do template (`about`, `contact`, `resetPassword`, `requestPasswordResetToken`, `resendVerificationEmail`).
 
 **Testado pelo assistente:** os passos 1 a 12 aplicados por ordem numa cópia temporária do projeto, com os endereços de cada passo a responder sem erros; os ecrãs principais comparados com os mockups no browser. Os comandos git dos passos 0 e final não foram executados. O projeto real não foi alterado.
+
+## Entrada 13 — 2027-01-01 11:41 — Back-office com AdminLTE e as ferramentas do Yii2
+
+### O que vamos ter no fim
+
+Os 5 ecrãs de `Docs/Mockups/Backoffice/`, com AdminLTE:
+
+| Mockup | Endereço (`http://localhost:8010/index.php?r=...`) | Dados |
+|---|---|---|
+| Backoffice_login | `site/login` | conta real, na base de dados |
+| Backoffice_dashboard | `site/index` | exemplo |
+| Backoffice_users | `user/index` | reais, na base de dados |
+| Backoffice_empresas | `company/index` | exemplo |
+| Backoffice_eventos | `event/index` | exemplo |
+
+Ferramentas do Yii2 que vais exercitar: `migrate`, `migrate/create`, `migrate/history`, `migrate/redo`, `migrate/down`, um comando de consola teu, o **Gii Controller Generator** e o **Gii CRUD Generator** (matéria: Plataformas 03, 06 e 07).
+
+**Como trabalhar:** faz os passos por ordem, verifica no fim de cada um e só depois avança. Quando um bloco tem por cima o caminho de um ficheiro, é o **ficheiro inteiro**: cria-o, ou apaga o que lá está, e escreve. Quando a frase começa por "Em `ficheiro`", mudas **só** o que ela indica.
+
+---
+
+### Passo 0 — Ramo novo e reparar o `vendor`
+
+```bash
+cd ~/repo/VolLink
+```
+
+```bash
+git switch -c feat/backoffice
+```
+
+Há um problema no teu projeto: **as pastas `dist` desapareceram de dentro do `web/vendor`** (jQuery e Inputmask, por exemplo). Sem elas, as páginas com jQuery dão o erro `The file or directory to be published does not exist: .../vendor/bower-asset/jquery/dist`. Aconteceu na cópia que usei para testar; o front deve dar o mesmo erro. Não sei o que as apagou (se usaste alguma ferramenta de limpeza de disco, é a suspeita). O `vendor` não está no Git, por isso basta reinstalar:
+
+```bash
+cd ~/repo/VolLink/web
+```
+
+```bash
+cleanserve composer reinstall '*'
+```
+
+**Verificar:** `ls vendor/bower-asset/jquery/dist` mostra `jquery.js`.
+
+---
+
+### Passo 1 — Instalar o AdminLTE
+
+```bash
+cleanserve composer require hail812/yii2-adminlte3
+```
+
+É o pacote que o teu documento de especificação pede (RNF-15). Traz o AdminLTE 3, o Bootstrap 4 e widgets (`Menu`, `InfoBox`, `FlashAlert`). O front continua em Bootstrap 5; são aplicações separadas.
+
+O Composer pode avisar de 2 vulnerabilidades em `egulias/email-validator`. Não vêm do AdminLTE: é uma dependência do envio de email que o projeto já tinha. Antes da entrega, experimenta `cleanserve composer update egulias/email-validator`.
+
+**Verificar:** existe a pasta `web/vendor/hail812/yii2-adminlte3`.
+
+---
+
+### Passo 2 — Base de dados e primeira migration
+
+Vamos usar o MySQL que já tens no Docker, com uma base **nova** chamada `vollink` (não mexe nas outras). Se o contentor estiver parado: `docker start cleanserve-vollink-web-mysql-1`.
+
+```bash
+docker exec cleanserve-vollink-web-mysql-1 sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "CREATE DATABASE vollink CHARACTER SET utf8mb4"'
+```
+
+Para veres a palavra-passe do root (não a escrevas no diário nem no Git):
+
+```bash
+docker exec cleanserve-vollink-web-mysql-1 printenv MYSQL_ROOT_PASSWORD
+```
+
+Em `web/common/config/main-local.php`, altera **só** o bloco `db`:
+
+```php
+        'db' => [
+            'class' => \yii\db\Connection::class,
+            'dsn' => 'mysql:host=127.0.0.1;dbname=vollink',
+            'username' => 'root',
+            'password' => 'A_PALAVRA_PASSE_QUE_VISTE',
+            'charset' => 'utf8mb4',
+        ],
+```
+
+`127.0.0.1` e não `localhost`: com `localhost` o PHP procura um socket local, e o MySQL está no Docker. O ficheiro `main-local.php` não vai para o Git.
+
+Agora aplica as migrations que o template já traz (em `console/migrations/`), respondendo `yes`:
+
+```bash
+cleanserve php yii migrate
+```
+
+**Verificar:** aparece `2 migrations were applied`. Foram criadas as tabelas `user` e `migration` (esta regista o que já foi aplicado).
+
+---
+
+### Passo 3 — Comando de consola para criar o administrador
+
+Não há registo no back-office e a palavra-passe não deve ir para o Git. Por isso fazemos um comando.
+
+`web/console/controllers/AdminController.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace console\controllers;
+
+use common\models\User;
+use yii\console\Controller;
+use yii\console\ExitCode;
+
+/**
+ * Contas de administrador do back-office.
+ */
+class AdminController extends Controller
+{
+    /**
+     * Cria uma conta de administrador.
+     * Uso: php yii admin/create admin@vollink.pt "palavra-passe"
+     */
+    public function actionCreate(string $email, string $password): int
+    {
+        if (strlen($password) < 8 || User::find()->where(['email' => $email])->exists()) {
+            $this->stderr("Palavra-passe com menos de 8 caracteres ou email já usado.\n");
+            return ExitCode::DATAERR;
+        }
+
+        $user = new User();
+        $user->username = $email; // o login do template procura pelo username
+        $user->email = $email;
+        $user->status = User::STATUS_ACTIVE;
+        $user->setPassword($password);
+        $user->generateAuthKey();
+        $user->save(false);
+
+        $this->stdout("Conta criada: $email\n");
+        return ExitCode::OK;
+    }
+}
+```
+
+Usa o teu email e uma palavra-passe de desenvolvimento com 8 ou mais caracteres (fica no histórico do terminal):
+
+```bash
+cleanserve php yii admin/create admin@vollink.pt "ESCOLHE_UMA"
+```
+
+**Verificar:** aparece `Conta criada: admin@vollink.pt`.
+
+---
+
+### Passo 4 — Layout AdminLTE e login
+
+`web/backend/assets/AppAsset.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\assets;
+
+use hail812\adminlte3\assets\AdminLteAsset;
+use hail812\adminlte3\assets\FontAwesomeAsset;
+use yii\web\AssetBundle;
+
+class AppAsset extends AssetBundle
+{
+    public $basePath = '@webroot';
+    public $baseUrl = '@web';
+    public $css = [
+        'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap',
+        'css/site.css',
+    ];
+    public $depends = [
+        FontAwesomeAsset::class,
+        AdminLteAsset::class,
+    ];
+}
+```
+
+`web/backend/web/css/site.css`
+
+```css
+/* Cores do VolLink por cima do AdminLTE */
+body { font-family: 'Inter', sans-serif; }
+a, .text-teal-vl { color: #0f766e; }
+.btn-teal { background: #0f766e; border-color: #0f766e; color: #fff; }
+.btn-teal:hover { background: #0b5e58; color: #fff; }
+.content-wrapper { background: #f8fafc; }
+
+/* Barra lateral */
+.main-sidebar { box-shadow: 1px 0 0 #e2e8f0; }
+.main-sidebar .brand-link { border-bottom: 0; }
+.sidebar-light-teal .nav-sidebar > .nav-item > .nav-link.active {
+    background: #ccfbf1;
+    color: #0f766e;
+    box-shadow: none;
+}
+.vl-sidebar-user { position: absolute; bottom: 0; left: 0; right: 0; border-top: 1px solid #e2e8f0; }
+
+/* Etiquetas e avatares */
+.vl-avatar {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
+    background: #ccfbf1; color: #0f766e; font-size: 13px; font-weight: 600;
+}
+.vl-badge { display: inline-block; padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+.vl-green { background: #dcfce7; color: #15803d; }
+.vl-amber { background: #fef3c7; color: #b45309; }
+.vl-red   { background: #fee2e2; color: #b91c1c; }
+.vl-blue  { background: #e0f2fe; color: #0369a1; }
+.vl-gray  { background: #f1f5f9; color: #475569; }
+
+/* Cartões de números: ícone à direita, como no mockup */
+.vl-stat { flex-direction: row-reverse; }
+.vl-stat .info-box-number { font-size: 28px; }
+.vl-stat .info-box-icon { width: 44px; height: 44px; font-size: 16px; }
+
+/* Tabelas */
+.card .table td { vertical-align: middle; }
+.card .summary { padding: 12px 16px; color: #64748b; font-size: 13px; }
+.card .pagination { padding: 0 16px; }
+
+/* Painel de detalhe que abre à direita (modal do Bootstrap) */
+.vl-drawer .modal-dialog { position: fixed; top: 0; right: 0; width: 480px; max-width: 100%; height: 100%; margin: 0; }
+.vl-drawer .modal-content { height: 100%; border: 0; border-radius: 0; }
+.vl-drawer .modal-body { overflow-y: auto; }
+.vl-detail th { color: #64748b; font-weight: 400; width: 40%; }
+
+/* Login dividido em dois */
+.vl-login { display: flex; min-height: 100vh; }
+.vl-login-brand {
+    flex: 3; display: flex; flex-direction: column; justify-content: space-between;
+    padding: 60px; background: #0f766e; color: #fff;
+}
+.vl-login-brand h1 { font-size: 48px; }
+.vl-login-form { flex: 2; display: flex; align-items: center; justify-content: center; padding: 24px; background: #f8fafc; }
+.vl-login-form .card { width: 100%; max-width: 440px; }
+.vl-tag { border: 1px solid rgba(255, 255, 255, .5); border-radius: 6px; padding: 2px 10px; font-size: 13px; }
+@media (max-width: 768px) { .vl-login-brand { display: none; } }
+```
+
+Cria a pasta `web/backend/helpers/` e o ficheiro `web/backend/helpers/Ui.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\helpers;
+
+use yii\helpers\Html;
+
+// Código que se repete no back-office
+class Ui
+{
+    /** Etiqueta colorida de um estado. */
+    public static function badge(string $status): string
+    {
+        $colors = [
+            'Ativo' => 'green', 'Publicado' => 'green', 'APPROVED' => 'green',
+            'PENDING' => 'amber',
+            'Cancelado' => 'red', 'REJECTED' => 'red', 'SUSPENDED' => 'red',
+            'Concluído' => 'blue',
+        ];
+        return Html::tag('span', '&bull; ' . Html::encode($status), ['class' => 'vl-badge vl-' . ($colors[$status] ?? 'gray')]);
+    }
+
+    /** "Ana Silva" -> círculo com "AS" */
+    public static function avatar(string $name): string
+    {
+        $words = explode(' ', $name);
+        $initials = mb_substr($words[0], 0, 1) . mb_substr($words[1] ?? '', 0, 1);
+        return Html::tag('span', Html::encode(mb_strtoupper($initials)), ['class' => 'vl-avatar mr-2']);
+    }
+
+    /** Avatar seguido do nome, para as tabelas. */
+    public static function person(string $name): string
+    {
+        return self::avatar($name) . Html::encode($name);
+    }
+}
+```
+
+`web/backend/views/layouts/main.php` (o menu lateral é o widget `Menu` do AdminLTE)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var string $content */
+
+use backend\assets\AppAsset;
+use backend\helpers\Ui;
+use hail812\adminlte\widgets\FlashAlert;
+use hail812\adminlte\widgets\Menu;
+use yii\helpers\Html;
+
+AppAsset::register($this);
+$this->registerCsrfMetaTags();
+
+$controller = $this->context->id;
+?>
+<?php $this->beginPage() ?>
+<!DOCTYPE html>
+<html lang="<?= Yii::$app->language ?>">
+<head>
+    <meta charset="<?= Yii::$app->charset ?>">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?= Html::encode($this->title) ?> · VolLink Back-office</title>
+    <?php $this->head() ?>
+</head>
+<body class="hold-transition sidebar-mini layout-fixed">
+<?php $this->beginBody() ?>
+<div class="wrapper">
+
+    <nav class="main-header navbar navbar-expand navbar-white navbar-light">
+        <a class="nav-link d-lg-none" data-widget="pushmenu" href="#" role="button"><i class="fas fa-bars"></i></a>
+        <div class="px-2">
+            <h1 class="h5 font-weight-bold mb-0"><?= Html::encode($this->title) ?></h1>
+            <small class="text-muted"><?= Html::encode($this->params['subtitle'] ?? '') ?></small>
+        </div>
+        <div class="ml-auto d-flex align-items-center">
+            <?= Ui::avatar('Sys Admin') ?>
+            <div class="small d-none d-sm-block">
+                <div class="font-weight-bold">Sys Admin</div>
+                <div class="text-muted">Administrador</div>
+            </div>
+        </div>
+    </nav>
+
+    <aside class="main-sidebar sidebar-light-teal">
+        <a href="<?= Yii::$app->homeUrl ?>" class="brand-link">
+            <span class="brand-text font-weight-bold text-teal-vl ml-2">VolLink <small class="text-muted">Back-office</small></span>
+        </a>
+        <div class="sidebar">
+            <nav class="mt-2">
+                <?= Menu::widget([
+                    'items' => [
+                        ['label' => 'Dashboard', 'icon' => 'th-large', 'url' => ['/site/index'], 'active' => $controller === 'site'],
+                        ['label' => 'Utilizadores', 'icon' => 'users', 'url' => ['/user/index'], 'active' => $controller === 'user'],
+                        ['label' => 'Empresas', 'icon' => 'building', 'url' => ['/company/index'], 'active' => $controller === 'company'],
+                        ['label' => 'Eventos', 'icon' => 'calendar-alt', 'url' => ['/event/index'], 'active' => $controller === 'event'],
+                    ],
+                ]) ?>
+            </nav>
+        </div>
+        <div class="vl-sidebar-user d-flex align-items-center p-3">
+            <?= Ui::avatar('Sys Admin') ?>
+            <div class="small">
+                <div class="font-weight-bold">Sys Admin</div>
+                <?= Html::a('Sair', ['/site/logout'], ['data-method' => 'post', 'class' => 'text-muted']) ?>
+            </div>
+        </div>
+    </aside>
+
+    <div class="content-wrapper">
+        <section class="content pt-3">
+            <div class="container-fluid">
+                <?= FlashAlert::widget() ?>
+                <?= $content ?>
+            </div>
+        </section>
+    </div>
+
+</div>
+<?php $this->endBody() ?>
+</body>
+</html>
+<?php $this->endPage();
+```
+
+`web/backend/views/layouts/blank.php` (usado pelo login)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var string $content */
+
+use backend\assets\AppAsset;
+use yii\helpers\Html;
+
+AppAsset::register($this);
+$this->registerCsrfMetaTags();
+?>
+<?php $this->beginPage() ?>
+<!DOCTYPE html>
+<html lang="<?= Yii::$app->language ?>">
+<head>
+    <meta charset="<?= Yii::$app->charset ?>">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><?= Html::encode($this->title) ?> · VolLink</title>
+    <?php $this->head() ?>
+</head>
+<body>
+<?php $this->beginBody() ?>
+<?= $content ?>
+<?php $this->endBody() ?>
+</body>
+</html>
+<?php $this->endPage();
+```
+
+Apaga os três ficheiros do layout antigo, que deixam de ser usados:
+
+```bash
+rm backend/views/layouts/_head.php backend/views/layouts/_header.php backend/views/layouts/_footer.php
+```
+
+`web/backend/views/site/login.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var common\models\LoginForm $model */
+
+use yii\bootstrap4\ActiveForm;
+use yii\helpers\Html;
+
+$this->title = 'Entrar no back-office';
+
+$eye = '<div class="input-group-append"><button type="button" class="btn btn-outline-secondary" id="toggle-password"'
+    . ' aria-label="Mostrar palavra-passe"><i class="fas fa-eye"></i></button></div>';
+
+$this->registerJs(<<<JS
+$('#toggle-password').on('click', function () {
+    const input = $('#loginform-password');
+    input.attr('type', input.attr('type') === 'password' ? 'text' : 'password');
+});
+JS);
+?>
+<div class="vl-login">
+    <div class="vl-login-brand">
+        <div class="d-flex align-items-center">
+            <span class="h3 font-weight-bold mb-0">VolLink</span>
+            <span class="vl-tag ml-3">Back-office</span>
+        </div>
+        <div>
+            <h1 class="font-weight-bold">Gestão de voluntariado</h1>
+            <p class="lead">Acesso reservado à equipa de administração.</p>
+        </div>
+        <small>VolLink · Back-office · <?= date('Y') ?></small>
+    </div>
+
+    <div class="vl-login-form">
+        <div class="card">
+            <div class="card-body p-5">
+                <h2 class="h4 font-weight-bold"><?= Html::encode($this->title) ?></h2>
+                <p class="text-muted">Use a conta de SysAdmin.</p>
+
+                <?php $form = ActiveForm::begin(['id' => 'login-form']) ?>
+
+                <?= $form->field($model, 'username')->input('email', ['placeholder' => 'admin@vollink.pt', 'autofocus' => true]) ?>
+
+                <?= $form->field($model, 'password', [
+                    'template' => '{label}<div class="input-group">{input}' . $eye . '</div>{error}',
+                    'errorOptions' => ['class' => 'invalid-feedback d-block'],
+                ])->passwordInput(['placeholder' => 'Introduza a palavra-passe']) ?>
+
+                <?= Html::submitButton('Entrar', ['class' => 'btn btn-teal btn-block btn-lg']) ?>
+
+                <?php ActiveForm::end() ?>
+
+                <p class="text-muted text-center small mt-4 mb-0">
+                    <i class="fas fa-shield-alt mr-1"></i> Acesso monitorizado.
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+```
+
+Em `web/common/models/LoginForm.php` faz duas alterações. Acrescenta este método antes de `validatePassword()`:
+
+```php
+    public function attributeLabels(): array
+    {
+        return [
+            'username' => 'Email',
+            'password' => 'Palavra-passe',
+        ];
+    }
+```
+
+E em `validatePassword()` troca `'Incorrect username or password.'` por `'Email ou palavra-passe incorretos.'`.
+
+O campo continua a chamar-se `username`: o nosso comando gravou o email como username, por isso o login do template funciona sem mais mudanças.
+
+Liga o servidor do back num terminal à parte e deixa-o aberto:
+
+```bash
+cd ~/repo/VolLink/web/backend
+```
+
+```bash
+cleanserve up --port 8010 --http-only
+```
+
+**Verificar:** http://localhost:8010 mostra o login dividido em verde e branco. Entra com a conta do passo 3: aparece o menu lateral (o conteúdo do dashboard ainda é o antigo). Os links Utilizadores, Empresas e Eventos dão 404 até os criarmos.
+
+---
+
+### Passo 5 — Dashboard
+
+Os dados de empresas e eventos ainda não têm tabelas, por isso ficam numa classe de exemplo.
+
+`web/backend/models/SampleData.php` (cria a pasta `models`, se não existir)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\models;
+
+/**
+ * Dados de exemplo das empresas e dos eventos, até existirem as tabelas.
+ */
+class SampleData
+{
+    public static function companies(): array
+    {
+        $rows = [
+            [1, 'Associação Horizonte', 'geral@horizonte.pt', '21/06/2025', 'APPROVED', 'www.horizonte.pt', 'Leiria', 'Associação de apoio à comunidade.'],
+            [2, 'Câmara Municipal de Leiria', 'voluntariado@cm-leiria.pt', '16/11/2026', 'PENDING', 'www.cm-leiria.pt', 'Leiria', 'Entidade municipal responsável por iniciativas locais de voluntariado.'],
+            [3, 'Grupo Sol', 'social@gruposol.pt', '18/11/2026', 'PENDING', 'www.gruposol.pt', 'Marinha Grande', 'Grupo empresarial com programa de responsabilidade social.'],
+            [4, 'Refood Leiria', 'leiria@re-food.org', '02/10/2026', 'REJECTED', 'www.re-food.org', 'Leiria', 'Recolha e distribuição de excedentes alimentares.'],
+            [5, 'Verde Futuro', 'geral@verdefuturo.pt', '11/09/2026', 'SUSPENDED', 'www.verdefuturo.pt', 'Pombal', 'Associação ambiental.'],
+        ];
+        $keys = ['id', 'name', 'email', 'date', 'status', 'website', 'location', 'description'];
+
+        return array_map(fn (array $row) => array_combine($keys, $row), $rows);
+    }
+
+    public static function events(): array
+    {
+        $rows = [
+            [1, 'Limpeza da praia', 'Associação Horizonte', 'Publicado', '24/11/2026'],
+            [2, 'Banco alimentar', 'Câmara Municipal de Leiria', 'Rascunho', '28/11/2026'],
+            [3, 'Plantação de árvores', 'Grupo Sol', 'Cancelado', '02/12/2026'],
+            [4, 'Apoio a idosos', 'Associação Horizonte', 'Concluído', '10/11/2026'],
+            [5, 'Recolha de roupa', 'Refood Leiria', 'Arquivado', '05/10/2026'],
+            [6, 'Workshop de CV', 'Câmara Municipal de Leiria', 'Publicado', '12/12/2026'],
+        ];
+        $keys = ['id', 'title', 'company', 'status', 'date'];
+
+        return array_map(fn (array $row) => array_combine($keys, $row), $rows);
+    }
+}
+```
+
+`web/backend/controllers/SiteController.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use backend\models\SampleData;
+use common\models\LoginForm;
+use Yii;
+use yii\data\ArrayDataProvider;
+use yii\filters\AccessControl;
+use yii\filters\VerbFilter;
+use yii\web\Controller;
+use yii\web\ErrorAction;
+use yii\web\Response;
+
+/**
+ * Site controller
+ */
+class SiteController extends Controller
+{
+    /**
+     * {@inheritdoc}
+     */
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    [
+                        'actions' => ['login', 'error'],
+                        'allow' => true,
+                    ],
+                    [
+                        'actions' => ['logout', 'index', 'not-yet'],
+                        'allow' => true,
+                        'roles' => ['@'],
+                    ],
+                ],
+            ],
+            'verbs' => [
+                'class' => VerbFilter::class,
+                'actions' => [
+                    'logout' => ['post'],
+                    'not-yet' => ['post'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function actions(): array
+    {
+        return [
+            'error' => [
+                'class' => ErrorAction::class,
+                // quem não fez login não vê o menu do back-office
+                'layout' => Yii::$app->user->isGuest ? 'blank' : 'main',
+            ],
+        ];
+    }
+
+    /**
+     * Displays homepage.
+     *
+     * @return string
+     */
+    public function actionIndex(): string
+    {
+        $pending = array_filter(SampleData::companies(), fn (array $c) => $c['status'] === 'PENDING');
+
+        return $this->render('index', [
+            'companies' => new ArrayDataProvider(['allModels' => array_values($pending)]),
+            'events' => new ArrayDataProvider(['allModels' => array_slice(SampleData::events(), 0, 3)]),
+        ]);
+    }
+
+    /**
+     * Botões que só vão funcionar com a base de dados.
+     */
+    public function actionNotYet(): Response
+    {
+        Yii::$app->session->setFlash('info', 'Disponível depois de criarmos as tabelas.');
+
+        return $this->redirect(Yii::$app->request->referrer ?: ['site/index']);
+    }
+
+    /**
+     * Login action.
+     *
+     * @return string|Response
+     */
+    public function actionLogin(): string|Response
+    {
+        if (!Yii::$app->user->isGuest) {
+            return $this->goHome();
+        }
+
+        $this->layout = 'blank';
+
+        $model = new LoginForm();
+        $model->rememberMe = false;
+        if ($model->load(Yii::$app->request->post()) && $model->login()) {
+            return $this->goBack();
+        }
+
+        $model->password = '';
+
+        return $this->render('login', [
+            'model' => $model,
+        ]);
+    }
+
+    /**
+     * Logout action.
+     *
+     * @return Response
+     */
+    public function actionLogout(): Response
+    {
+        Yii::$app->user->logout();
+
+        return $this->goHome();
+    }
+}
+```
+
+O que mudou em relação ao template: os dados do dashboard, a action `not-yet` (para os botões que ainda não fazem nada), o login sem "lembrar-me" e a página de erro sem menu para quem não fez login.
+
+`web/backend/views/site/index.php` (widgets `InfoBox` e `GridView`)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var yii\data\ArrayDataProvider $companies */
+/** @var yii\data\ArrayDataProvider $events */
+
+use backend\helpers\Ui;
+use hail812\adminlte\widgets\InfoBox;
+use yii\grid\GridView;
+use yii\helpers\Html;
+
+$this->title = 'Dashboard';
+$this->params['subtitle'] = 'Visão geral da plataforma';
+
+// [texto, número, ícone, cor]
+$stats = [
+    ['Utilizadores', '128', 'fas fa-users', 'teal'],
+    ['Empresas pendentes', '6', 'fas fa-clipboard-list', 'warning'],
+    ['Eventos publicados', '24', 'fas fa-calendar-check', 'teal'],
+    ['Candidaturas', '312', 'fas fa-check-square', 'teal'],
+];
+?>
+<div class="row">
+    <?php foreach ($stats as [$text, $number, $icon, $color]) : ?>
+        <div class="col-md-6 col-xl-3">
+            <?= InfoBox::widget([
+                'text' => $text,
+                'number' => $number,
+                'icon' => $icon,
+                'iconTheme' => $color,
+                'options' => ['class' => 'info-box vl-stat'],
+            ]) ?>
+        </div>
+    <?php endforeach ?>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex align-items-center">
+        <h3 class="card-title">Empresas pendentes</h3>
+        <?= Html::a('Ver todas <i class="fas fa-arrow-right"></i>', ['company/index'], ['class' => 'ml-auto']) ?>
+    </div>
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $companies,
+            'summary' => '',
+            'tableOptions' => ['class' => 'table mb-0'],
+            'columns' => [
+                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn ($m) => Ui::person($m['name'])],
+                ['label' => 'Email', 'value' => 'email'],
+                ['label' => 'Data', 'value' => 'date'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn ($m) => Html::a('Validar', ['company/index', 'q' => $m['name']], ['class' => 'btn btn-outline-secondary btn-sm']),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex align-items-center">
+        <h3 class="card-title">Eventos recentes</h3>
+        <?= Html::a('Ver todos <i class="fas fa-arrow-right"></i>', ['event/index'], ['class' => 'ml-auto']) ?>
+    </div>
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $events,
+            'summary' => '',
+            'tableOptions' => ['class' => 'table mb-0'],
+            'columns' => [
+                ['label' => 'Evento', 'value' => 'title'],
+                ['label' => 'Empresa', 'value' => 'company'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                ['label' => 'Data', 'value' => 'date'],
+                ['label' => 'Ação', 'format' => 'raw', 'value' => fn ($m) => Html::a('Ver', ['event/index', 'q' => $m['title']])],
+            ],
+        ]) ?>
+    </div>
+</div>
+```
+
+**Verificar:** o dashboard mostra os 4 cartões e as 2 tabelas.
+
+---
+
+### Passo 6 — Ligar o template AdminLTE ao Gii
+
+O Gii é o gerador de código do Yii2 e já está ativo em desenvolvimento.
+
+Em `web/backend/config/main-local.php`, troca **só** o bloco `$config['modules']['gii']` por este:
+
+```php
+    $config['modules']['gii'] = [
+        'class' => \yii\gii\Module::class,
+        'generators' => [
+            'crud' => [
+                'class' => \yii\gii\generators\crud\Generator::class,
+                'templates' => [
+                    'adminlte' => '@vendor/hail812/yii2-adminlte3/src/gii/generators/crud/default',
+                ],
+            ],
+        ],
+    ];
+```
+
+> **Acrescentado em 2027-01-01 23:14 — importante: não apagar a chave secreta.**
+> O bloco acima substitui o `$config['modules']['gii']` que está **dentro** do `if (YII_ENV_DEV)`.
+> Não pode tomar o lugar do `$config = [...]` do topo: é lá que está a `cookieValidationKey`. Sem ela aparece
+> `yii\web\Request::cookieValidationKey must be configured with a secret key`.
+
+Para gerar uma chave:
+
+```bash
+openssl rand -hex 16
+```
+
+O ficheiro `web/backend/config/main-local.php` completo fica assim (a chave verdadeira não vai para o diário nem para o Git):
+
+```php
+<?php
+
+declare(strict_types=1);
+
+$config = [
+    'components' => [
+        'request' => [
+            'cookieValidationKey' => 'COLA_AQUI_A_CHAVE',
+        ],
+    ],
+];
+
+if (YII_ENV_DEV) {
+    $config['bootstrap'][] = 'debug';
+    $config['modules']['debug'] = [
+        'class' => \yii\debug\Module::class,
+    ];
+
+    $config['bootstrap'][] = 'gii';
+    $config['modules']['gii'] = [
+        'class' => \yii\gii\Module::class,
+        'generators' => [
+            'crud' => [
+                'class' => \yii\gii\generators\crud\Generator::class,
+                'templates' => [
+                    'adminlte' => '@vendor/hail812/yii2-adminlte3/src/gii/generators/crud/default',
+                ],
+            ],
+        ],
+    ];
+}
+
+return $config;
+```
+
+**Verificar:** http://localhost:8010/index.php?r=gii abre a página "yii code generator" com 6 geradores (a Ficha 3 pede para os saberes explicar).
+
+---
+
+### Passo 7 — Empresas, com o Controller Generator
+
+1. No Gii, abre **Controller Generator**.
+2. **Controller Class:** `backend\controllers\CompanyController`
+3. **Action IDs:** `index` (já lá está).
+4. Carrega em **Preview**: mostra `controllers/CompanyController.php` e `views/company/index.php`.
+5. Carrega em **Generate**.
+
+Abre os dois ficheiros e lê o que foi gerado. Repara: o controlador **não tem controlo de acesso**, qualquer pessoa lhe chegava pelo URL. O Gii é só o início. Substitui o conteúdo dos dois.
+
+`web/backend/controllers/CompanyController.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use backend\models\SampleData;
+use Yii;
+use yii\data\ArrayDataProvider;
+use yii\filters\AccessControl;
+use yii\web\Controller;
+
+class CompanyController extends Controller
+{
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    ['allow' => true, 'roles' => ['@']],
+                ],
+            ],
+        ];
+    }
+
+    public function actionIndex(): string
+    {
+        $q = trim((string) Yii::$app->request->get('q', ''));
+        $status = (string) Yii::$app->request->get('status', '');
+
+        $companies = array_filter(SampleData::companies(), function (array $c) use ($q, $status) {
+            return ($q === '' || mb_stripos($c['name'] . ' ' . $c['email'], $q) !== false)
+                && ($status === '' || $c['status'] === $status);
+        });
+
+        return $this->render('index', [
+            'dataProvider' => new ArrayDataProvider([
+                'allModels' => array_values($companies),
+                'pagination' => ['pageSize' => 10],
+            ]),
+            'q' => $q,
+            'status' => $status,
+        ]);
+    }
+}
+```
+
+Cria o painel que abre à direita. É um `modal` do Bootstrap posicionado de lado, partilhado pelos três ecrãs.
+
+`web/backend/views/layouts/_drawer.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** Painel de detalhe que abre à direita. */
+/** @var string $id */
+/** @var string $header HTML do cabeçalho */
+/** @var string $body HTML do conteúdo */
+/** @var string $footer HTML dos botões */
+?>
+<div class="modal fade vl-drawer" id="<?= $id ?>" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <?= $header ?>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Fechar">&times;</button>
+            </div>
+            <div class="modal-body"><?= $body ?></div>
+            <div class="modal-footer"><?= $footer ?></div>
+        </div>
+    </div>
+</div>
+```
+
+`web/backend/views/company/index.php` (`GridView` na lista, `DetailView` no painel)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var yii\data\ArrayDataProvider $dataProvider */
+/** @var string $q */
+/** @var string $status */
+
+use backend\helpers\Ui;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Empresas';
+$this->params['subtitle'] = 'Validar organizações e consultar contas';
+
+$states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJECTED', 'SUSPENDED' => 'SUSPENDED'];
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['company/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-8">
+            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar empresa ou email']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('status', $status, $states, ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhuma empresa encontrada.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn ($m) => Ui::person($m['name'])],
+                ['label' => 'Email', 'value' => 'email'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn ($m) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#company-' . $m['id']],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $company) : ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'company-' . $company['id'],
+        'header' => Ui::avatar($company['name'])
+            . '<div class="mr-auto ml-2"><h5 class="mb-1">' . Html::encode($company['name']) . '</h5>'
+            . Ui::badge($company['status'])
+            . '<div class="small text-muted">' . Html::encode($company['email']) . '</div></div>',
+        'body' => '<h6 class="font-weight-bold">Informação da empresa</h6>'
+            . '<p class="text-muted">' . Html::encode($company['description']) . '</p>'
+            . DetailView::widget([
+                'model' => $company,
+                'options' => ['class' => 'table vl-detail'],
+                'attributes' => [
+                    ['label' => 'Website', 'format' => 'raw', 'value' => Html::a(Html::encode($company['website']), 'https://' . $company['website'], ['target' => '_blank', 'rel' => 'noopener'])],
+                    ['label' => 'Localização', 'value' => $company['location']],
+                    ['label' => 'Data de registo', 'value' => $company['date']],
+                    ['label' => 'Estado', 'format' => 'raw', 'value' => Ui::badge($company['status'])],
+                ],
+            ]),
+        'footer' => Html::a('Rejeitar', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']])
+            . Html::a('Validar', ['site/not-yet'], ['class' => 'btn btn-teal', 'data' => ['method' => 'post']]),
+    ]) ?>
+<?php endforeach ?>
+```
+
+**Verificar:** `company/index` mostra 5 empresas; "Ver" abre o painel; "Validar" mostra o aviso azul; a pesquisa e o filtro funcionam.
+
+---
+
+### Passo 8 — Eventos, também com o Controller Generator
+
+Repete o passo 7 com **Controller Class** `backend\controllers\EventController`. Depois substitui o conteúdo.
+
+`web/backend/controllers/EventController.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use backend\models\SampleData;
+use Yii;
+use yii\data\ArrayDataProvider;
+use yii\filters\AccessControl;
+use yii\web\Controller;
+
+class EventController extends Controller
+{
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    ['allow' => true, 'roles' => ['@']],
+                ],
+            ],
+        ];
+    }
+
+    public function actionIndex(): string
+    {
+        $q = trim((string) Yii::$app->request->get('q', ''));
+        $status = (string) Yii::$app->request->get('status', '');
+
+        $events = array_filter(SampleData::events(), function (array $e) use ($q, $status) {
+            return ($q === '' || mb_stripos($e['title'], $q) !== false)
+                && ($status === '' || $e['status'] === $status);
+        });
+
+        return $this->render('index', [
+            'dataProvider' => new ArrayDataProvider([
+                'allModels' => array_values($events),
+                'pagination' => ['pageSize' => 10],
+            ]),
+            'q' => $q,
+            'status' => $status,
+        ]);
+    }
+}
+```
+
+`web/backend/views/event/index.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var yii\data\ArrayDataProvider $dataProvider */
+/** @var string $q */
+/** @var string $status */
+
+use backend\helpers\Ui;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Eventos';
+$this->params['subtitle'] = 'Consultar e moderar eventos da plataforma';
+
+$names = ['Publicado', 'Rascunho', 'Cancelado', 'Concluído', 'Arquivado'];
+$states = array_combine($names, $names);
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['event/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-8">
+            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar evento']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('status', $status, $states, ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhum evento encontrado.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Evento', 'value' => 'title'],
+                ['label' => 'Empresa', 'value' => 'company'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn ($m) => Ui::badge($m['status'])],
+                ['label' => 'Data', 'value' => 'date'],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn ($m) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#event-' . $m['id']],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $event) : ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'event-' . $event['id'],
+        'header' => '<div class="mr-auto"><h5 class="mb-0">' . Html::encode($event['title']) . ' ' . Ui::badge($event['status']) . '</h5>'
+            . '<small class="text-muted">' . Html::encode($event['company']) . '</small></div>',
+        'body' => '<h6 class="font-weight-bold">Descrição</h6>'
+            . '<p class="text-muted">Atividade de voluntariado aberta à comunidade, organizada por '
+            . Html::encode($event['company']) . '.</p>'
+            . DetailView::widget([
+                'model' => $event,
+                'options' => ['class' => 'table vl-detail'],
+                'attributes' => [
+                    ['label' => 'Categoria', 'value' => 'Apoio comunitário'],
+                    ['label' => 'Localização', 'value' => 'Leiria'],
+                    ['label' => 'Início', 'value' => $event['date'] . ', 09:00'],
+                    ['label' => 'Fim', 'value' => $event['date'] . ', 13:00'],
+                    ['label' => 'Prazo de candidatura', 'value' => '22/11/2026'],
+                    ['label' => 'Capacidade', 'value' => '50 voluntários'],
+                    ['label' => 'Candidaturas', 'value' => '42'],
+                ],
+            ])
+            . '<h6 class="font-weight-bold">Turnos</h6>'
+            . '<div class="border rounded p-3 d-flex justify-content-between align-items-center">'
+            . '<div><strong>Turno da manhã</strong><div class="small text-muted">09:00 — 13:00</div></div>'
+            . '<span class="small text-muted">24 vagas</span></div>',
+        'footer' => Html::a('Arquivar evento', ['site/not-yet'], ['class' => 'btn btn-outline-secondary', 'data' => ['method' => 'post']])
+            . Html::a('Cancelar evento', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']]),
+    ]) ?>
+<?php endforeach ?>
+```
+
+**Verificar:** `event/index` mostra 6 eventos e o painel com detalhes e turno.
+
+---
+
+### Passo 9 — Uma migration tua: utilizadores de exemplo
+
+Para a lista de utilizadores não ter só o administrador. É o exercício da Ficha 3, alíneas h) e i): carregar dados com `batchInsert()` e reverter apagando **só** o que se inseriu.
+
+Noutro terminal:
+
+```bash
+cd ~/repo/VolLink/web
+```
+
+```bash
+cleanserve php yii migrate/create seed_demo_users
+```
+
+Abre o ficheiro criado em `console/migrations/` (o nome começa pela data e hora). **Não mudes o nome da classe.** Substitui tudo o que está **dentro** das chavetas da classe (os métodos `safeUp` e `safeDown` gerados) por isto:
+
+```php
+    // [nome, email, estado]  10 = ativo, 9 = inativo
+    private const USERS = [
+        ['Ana Silva', 'ana.silva@email.pt', 10],
+        ['João Pereira', 'joao.pereira@email.pt', 9],
+        ['Maria Costa', 'maria@horizonte.pt', 10],
+        ['Pedro Santos', 'pedro@gruposol.pt', 9],
+        ['Rita Nunes', 'rita@refoodleiria.pt', 10],
+        ['Carlos Mendes', 'carlos.mendes@email.pt', 9],
+    ];
+
+    public function safeUp()
+    {
+        $security = Yii::$app->security;
+        $rows = [];
+
+        foreach (self::USERS as [$name, $email, $status]) {
+            // palavra-passe aleatória: estas contas servem só para ver a lista
+            $hash = $security->generatePasswordHash($security->generateRandomString());
+            $rows[] = [$name, $security->generateRandomString(), $hash, $email, $status, time(), time()];
+        }
+
+        $this->batchInsert('{{%user}}', ['username', 'auth_key', 'password_hash', 'email', 'status', 'created_at', 'updated_at'], $rows);
+    }
+
+    public function safeDown()
+    {
+        // apaga só o que esta migration inseriu
+        $this->delete('{{%user}}', ['email' => array_column(self::USERS, 1)]);
+    }
+```
+
+Agora experimenta o ciclo, um comando de cada vez:
+
+```bash
+cleanserve php yii migrate
+```
+
+```bash
+cleanserve php yii migrate/history
+```
+
+```bash
+cleanserve php yii migrate/redo 1
+```
+
+```bash
+cleanserve php yii migrate/down 1
+```
+
+```bash
+cleanserve php yii migrate
+```
+
+Nunca faças `down` ou `redo` com mais do que 1 aqui: a migration anterior mexe na tabela `user` e a primeira apaga-a.
+
+**Verificar:** o `history` mostra 3 migrations; no fim há 7 utilizadores (podes confirmar no passo seguinte).
+
+---
+
+### Passo 10 — Utilizadores, com o CRUD Generator
+
+No Gii, abre **CRUD Generator** e preenche:
+
+| Campo | Valor |
+|---|---|
+| Model Class | `common\models\User` |
+| Search Model Class | `backend\models\UserSearch` |
+| Controller Class | `backend\controllers\UserController` |
+| Code Template | `adminlte` (carrega no campo amarelo para o poderes mudar) |
+
+Deixa o resto como está, carrega em **Preview** e depois em **Generate**. São criados 8 ficheiros. O modelo `User` não é tocado.
+
+Agora abre `user/index`. **Vai dar erro**, e é de propósito que te deixo vê-lo:
+
+> Declaration of backend\models\UserSearch::rules() must be compatible with common\models\User::rules(): array
+
+O template novo declara o tipo de retorno (`: array`) e o Gii gera o método sem ele. Além disso, o código gerado deixa pesquisar por `password_hash` e `auth_key` e não tem controlo de acesso. Vamos corrigir tudo.
+
+`web/backend/models/UserSearch.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\models;
+
+use common\models\User;
+use yii\base\Model;
+use yii\data\ActiveDataProvider;
+
+/**
+ * Pesquisa e filtro da lista de utilizadores.
+ */
+class UserSearch extends User
+{
+    /** Texto da caixa de pesquisa (nome ou email). */
+    public ?string $q = null;
+
+    public function rules(): array
+    {
+        return [
+            ['q', 'string'],
+            ['status', 'integer'],
+        ];
+    }
+
+    public function scenarios(): array
+    {
+        return Model::scenarios();
+    }
+
+    public function search(array $params): ActiveDataProvider
+    {
+        // os eliminados (soft delete) nunca aparecem
+        $query = User::find()->where(['!=', 'status', User::STATUS_DELETED]);
+
+        $dataProvider = new ActiveDataProvider([
+            'query' => $query,
+            'pagination' => ['pageSize' => 10],
+        ]);
+
+        $this->load($params, '');
+
+        if (!$this->validate()) {
+            return $dataProvider;
+        }
+
+        $query->andFilterWhere(['status' => $this->status]);
+        $query->andFilterWhere(['or', ['like', 'username', $this->q], ['like', 'email', $this->q]]);
+
+        return $dataProvider;
+    }
+}
+```
+
+`web/backend/controllers/UserController.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use backend\models\UserSearch;
+use common\models\User;
+use Yii;
+use yii\filters\AccessControl;
+use yii\filters\VerbFilter;
+use yii\web\Controller;
+use yii\web\NotFoundHttpException;
+use yii\web\Response;
+
+class UserController extends Controller
+{
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    ['allow' => true, 'roles' => ['@']],
+                ],
+            ],
+            'verbs' => [
+                'class' => VerbFilter::class,
+                'actions' => [
+                    'toggle' => ['POST'],
+                    'delete' => ['POST'],
+                ],
+            ],
+        ];
+    }
+
+    public function actionIndex(): string
+    {
+        $searchModel = new UserSearch();
+        $dataProvider = $searchModel->search(Yii::$app->request->queryParams);
+
+        return $this->render('index', [
+            'searchModel' => $searchModel,
+            'dataProvider' => $dataProvider,
+        ]);
+    }
+
+    /** Ativa ou desativa uma conta. */
+    public function actionToggle(int $id): Response
+    {
+        $user = $this->findModel($id);
+
+        if ($user->id === Yii::$app->user->id) {
+            Yii::$app->session->setFlash('error', 'Não podes desativar a tua própria conta.');
+        } else {
+            $user->status = $user->status === User::STATUS_ACTIVE ? User::STATUS_INACTIVE : User::STATUS_ACTIVE;
+            $user->save(false);
+            Yii::$app->session->setFlash('success', 'Estado alterado.');
+        }
+
+        return $this->redirect(['index']);
+    }
+
+    public function actionDelete(int $id): Response
+    {
+        $user = $this->findModel($id);
+
+        if ($user->id === Yii::$app->user->id) {
+            Yii::$app->session->setFlash('error', 'Não podes eliminar a tua própria conta.');
+        } else {
+            $user->delete(); // soft delete, ver common/models/User.php
+            Yii::$app->session->setFlash('success', 'Utilizador eliminado.');
+        }
+
+        return $this->redirect(['index']);
+    }
+
+    protected function findModel(int $id): User
+    {
+        $model = User::find()
+            ->where(['id' => $id])
+            ->andWhere(['!=', 'status', User::STATUS_DELETED])
+            ->one();
+
+        if ($model === null) {
+            throw new NotFoundHttpException('Utilizador não encontrado.');
+        }
+
+        return $model;
+    }
+}
+```
+
+**Soft delete** (pedido no enunciado, Fase 1).
+
+Em `web/common/models/User.php`, acrescenta este método antes de `findIdentity()`:
+
+```php
+    /**
+     * Soft delete: a linha fica na base de dados, marcada como eliminada.
+     */
+    public function delete(): bool
+    {
+        $this->status = self::STATUS_DELETED;
+
+        return $this->save(false);
+    }
+```
+
+`web/backend/views/user/index.php`
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\UserSearch $searchModel */
+/** @var yii\data\ActiveDataProvider $dataProvider */
+
+use backend\helpers\Ui;
+use common\models\User;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Utilizadores';
+$this->params['subtitle'] = 'Gerir contas de voluntários e empresas';
+
+$states = [User::STATUS_ACTIVE => 'Ativo', User::STATUS_INACTIVE => 'Inativo'];
+$badge = fn (User $user) => Ui::badge($states[$user->status] ?? 'Eliminado');
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['user/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-8">
+            <?= Html::textInput('q', $searchModel->q, ['class' => 'form-control', 'placeholder' => 'Pesquisar por nome ou email']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('status', $searchModel->status, $states, ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhum utilizador encontrado.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Nome', 'format' => 'raw', 'value' => fn (User $user) => Ui::person($user->username)],
+                'email:email:Email',
+                // o tipo (voluntário/empresa) vem com a tabela de perfil
+                ['label' => 'Tipo', 'value' => fn () => '—'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => $badge],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn (User $user) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#user-' . $user->id],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $user) : ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'user-' . $user->id,
+        'header' => Ui::avatar($user->username)
+            . '<div class="mr-auto ml-2"><h5 class="mb-0">' . Html::encode($user->username) . ' ' . $badge($user) . '</h5>'
+            . '<small class="text-muted">' . Html::encode($user->email) . '</small></div>',
+        'body' => DetailView::widget([
+            'model' => $user,
+            'options' => ['class' => 'table vl-detail'],
+            'attributes' => [
+                ['label' => 'Tipo', 'value' => '—'],
+                ['label' => 'Data de registo', 'value' => date('d/m/Y', $user->created_at)],
+                ['label' => 'Último login', 'value' => '—'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => $badge($user)],
+            ],
+        ]),
+        'footer' => Html::a('Eliminar', ['delete', 'id' => $user->id], [
+                'class' => 'btn btn-link text-danger mr-auto',
+                'data' => ['method' => 'post', 'confirm' => 'Eliminar este utilizador?'],
+            ])
+            . Html::a($user->status === User::STATUS_ACTIVE ? 'Desativar' : 'Ativar', ['toggle', 'id' => $user->id], [
+                'class' => 'btn btn-outline-secondary',
+                'data' => ['method' => 'post'],
+            ])
+            . Html::a('Suspender', ['site/not-yet'], ['class' => 'btn btn-danger', 'data' => ['method' => 'post']]),
+    ]) ?>
+<?php endforeach ?>
+```
+
+Os mockups não têm ecrãs de criar, editar ou ver utilizador, e o formulário gerado não funcionaria com a tabela `user`. Apaga essas vistas:
+
+```bash
+rm backend/views/user/_form.php backend/views/user/_search.php backend/views/user/create.php backend/views/user/update.php backend/views/user/view.php
+```
+
+**Verificar:** 7 utilizadores; pesquisa por "carlos"; filtro "Inativo"; "Ver" abre o painel; "Desativar" muda o estado; "Eliminar" tira-o da lista. Na base de dados a linha continua lá, com `status = 0`.
+
+---
+
+### Passo 11 — Verificação final e commit
+
+- [ ] Sair, e tentar abrir `user/index`: volta ao login.
+- [ ] Os 5 ecrãs comparados com os mockups.
+- [ ] O front continua a abrir (`web/frontend`, porta 8000).
+
+```bash
+cd ~/repo/VolLink
+```
+
+```bash
+git status
+```
+
+Confirma que **não** aparece nenhum `main-local.php` nem a pasta `vendor`. Depois:
+
+```bash
+git add web Docs/diario-pair-programming.md
+```
+
+```bash
+git commit -m "feat(backend): add AdminLTE back-office with users list and soft delete"
+```
+
+---
+
+### Diferenças em relação aos mockups
+
+- O dashboard mostra 2 empresas pendentes e não 3: nos mockups a Associação Horizonte aparece pendente no dashboard e aprovada na lista.
+- "Suspenso" e "Pendente" aparecem como "Inativo": a tabela `user` só tem ativo, inativo e eliminado. As colunas "Tipo" e "Último login" ficam com "—".
+- Acrescentei o botão "Filtrar", o botão "Ver" para abrir o painel e "Eliminar" (por causa do soft delete).
+
+### Para o teu colega
+
+Depois de receber o código, o Diogo tem de fazer no computador dele: `composer install`, criar a base, editar o `main-local.php`, `yii migrate`, `yii admin/create` e a alteração do Gii (passo 6).
+
+### O que ainda falta (próximos guias)
+
+- **RBAC:** agora qualquer conta ativa entra no back-office. Só o teu administrador tem palavra-passe conhecida, mas tem de ficar fechado com `accessBackoffice`.
+- Tabela de perfil (tipo de conta, aprovação, suspensão) e, com ela, criar e editar utilizadores (RF-BO-01).
+- Tabelas de empresas e eventos; Validar, Rejeitar, Suspender, Arquivar e Cancelar a sério.
+- Testes: o `LoginCest` do back-office espera o menu antigo e vai falhar até o reescrevermos.
+
+---
+
+## Entrada 14 — 2027-01-01 21:58 — Erro no `yii admin/create` (linhas cortadas)
+
+**Sintoma:** `cleanserve php yii admin/create ...` terminava com um stack trace em `BaseYii::autoload`.
+
+**Causa:** em `web/console/controllers/AdminController.php` as duas linhas mais compridas ficaram cortadas ao copiar
+(a do `if` acabava em `->e` e a do `stderr` a meio da frase). O PHP dava `Parse error ... line 23`.
+
+**Correção:** substituir essas duas linhas por:
+
+```php
+        if (strlen($password) < 8 || User::find()->where(['email' => $email])->exists()) {
+            $this->stderr("Palavra-passe com menos de 8 caracteres ou email já usado.\n");
+```
+
+**Verificar:** `cleanserve php -l console/controllers/AdminController.php` responde `No syntax errors detected`.
+Serve para qualquer ficheiro PHP antes de o experimentar.
+
+---
+
+## Entrada 15 — 2027-01-01 22:01 — Erro `strict_types declaration must be the very first statement`
+
+**Causa:** em `web/console/controllers/AdminController.php` ficou um espaço antes do `<?php` (veio com a cópia).
+O que está antes do `<?php` conta como texto a enviar, e o `declare(strict_types=1)` tem de ser a primeira instrução.
+
+**Correção:** na linha 1, apagar o espaço, para o ficheiro começar exatamente em `<?php`.
+(As outras linhas também têm um espaço a mais à esquerda; não dá erro, mas convém reindentar no editor.)
+
+**Verificar:** `cleanserve php -l console/controllers/AdminController.php` responde `No syntax errors detected`.
+Antes de voltar a correr o `admin/create`, o contentor MySQL tem de estar ligado
+(`docker start cleanserve-vollink-web-mysql-1`).
+
+---
+
+## Entrada 16 — 2027-01-01 22:03 — O espaço continuava lá e faltava o `return`
+
+**Correção do espaço** (a correr em `web/`; tira um espaço do início de cada linha):
+
+```bash
+sed -i 's/^ //' console/controllers/AdminController.php
+```
+
+**Segundo problema:** dentro do `if` desapareceu a linha `return ExitCode::DATAERR;`. Sem ela, o comando escreve o erro
+mas cria a conta na mesma. Fica depois do `stderr`, antes do `}`:
+
+```php
+            return ExitCode::DATAERR;
+```
