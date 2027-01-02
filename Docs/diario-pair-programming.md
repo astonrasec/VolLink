@@ -6097,3 +6097,1273 @@ git commit -m "feat(backend): complete users CRUD with soft delete and suspensio
 - O *Novo utilizador*, o *Editar* e o *Eliminar* não estão nos mockups, mas o CRUD completo exige-os.
 - Quando fizermos os testes, a base de dados de testes também vai precisar desta migration.
 - **A seguir:** RBAC (`accessBackoffice`), depois a validação de empresas e a moderação de eventos com dados reais.
+
+---
+
+## Entrada 18 — 2027-01-02 09:55 — Empresas, eventos e dashboard com dados reais
+
+### O que falta e porquê
+
+O que ainda respondia *Disponível depois de criarmos as tabelas* eram quatro botões, e as páginas deles usavam dados de exemplo:
+
+| Onde | Botão | Requisito | Depois deste guia |
+|---|---|---|---|
+| Empresas | **Validar** | RF-BO-06 | aprova a conta e envia email |
+| Empresas | **Rejeitar** | RF-BO-06 | pede o motivo, rejeita e envia email |
+| Eventos | **Cancelar evento** | RF-BO-02 | `PUBLISHED` → `CANCELLED` |
+| Eventos | **Arquivar evento** | RF-BO-02 | passa a `ARCHIVED` |
+| Dashboard | números e listas | RF-BO-04 | contados na base de dados |
+
+Não há *Criar* nem *Editar* eventos no back-office: a especificação só dá a criação de eventos às empresas (no front-office); o SysAdmin **modera**. As empresas são contas, e essas já se criam, editam e eliminam em **Utilizadores**.
+
+### Antes de começar
+
+Em `web/`, guarda o diário e abre um ramo novo:
+
+```bash
+git add ../Docs/diario-pair-programming.md
+```
+
+```bash
+git commit -m "docs: add moderation guide to the diary"
+```
+
+```bash
+git switch -c feat/moderation
+```
+
+Como da outra vez: copia o código **do diário aberto no editor**; *ficheiro completo* quer dizer apagar tudo e colar; o MySQL é o `cleanserve-web-mysql-1`. Para verificar a sintaxe do que mudaste:
+
+```bash
+git ls-files -m -o --exclude-standard '*.php' | xargs -n1 cleanserve php -l
+```
+
+---
+
+### Passo 1 — Tabelas `event`, `shift` e `application`
+
+Duas migrations: uma cria as tabelas, a outra mete dados de demonstração. Cria-as **por esta ordem**:
+
+```bash
+cleanserve php yii migrate/create create_event_tables
+```
+
+```bash
+cleanserve php yii migrate/create seed_demo_events
+```
+
+No ficheiro `m..._create_event_tables.php`, apaga o que está **entre as chavetas da classe** e cola:
+
+```php
+    public function safeUp()
+    {
+        $this->createTable('{{%event}}', [
+            'id' => $this->primaryKey(),
+            'creator_id' => $this->integer()->notNull(),
+            'title' => $this->string(150)->notNull(),
+            'description' => $this->text()->notNull(),
+            'category' => $this->string(50)->notNull(),
+            'location' => $this->string(150)->notNull(),
+            'required_skills' => $this->string(255),
+            'start_time' => $this->dateTime()->notNull(),
+            'end_time' => $this->dateTime()->notNull(),
+            'application_deadline' => $this->dateTime()->notNull(),
+            'capacity' => $this->integer()->notNull(),
+            'status' => $this->string(15)->notNull()->defaultValue('DRAFT'),
+            'created_at' => $this->integer()->notNull(),
+            'updated_at' => $this->integer()->notNull(),
+        ]);
+        $this->addForeignKey('fk-event-creator_id', '{{%event}}', 'creator_id', '{{%user}}', 'id', 'RESTRICT');
+
+        $this->createTable('{{%shift}}', [
+            'id' => $this->primaryKey(),
+            'event_id' => $this->integer()->notNull(),
+            'name' => $this->string(50),
+            'start_time' => $this->dateTime()->notNull(),
+            'end_time' => $this->dateTime()->notNull(),
+            'capacity' => $this->integer()->notNull()->defaultValue(1),
+            'created_at' => $this->integer()->notNull(),
+            'updated_at' => $this->integer()->notNull(),
+        ]);
+        $this->addForeignKey('fk-shift-event_id', '{{%shift}}', 'event_id', '{{%event}}', 'id', 'CASCADE');
+
+        $this->createTable('{{%application}}', [
+            'id' => $this->primaryKey(),
+            'user_id' => $this->integer()->notNull(),
+            'event_id' => $this->integer()->notNull(),
+            'shift_id' => $this->integer()->notNull(),
+            'submitted_at' => $this->dateTime()->notNull(),
+            'status' => $this->string(15)->notNull()->defaultValue('PENDING'),
+            'created_at' => $this->integer()->notNull(),
+            'updated_at' => $this->integer()->notNull(),
+        ]);
+        $this->addForeignKey('fk-application-user_id', '{{%application}}', 'user_id', '{{%user}}', 'id', 'CASCADE');
+        $this->addForeignKey('fk-application-event_id', '{{%application}}', 'event_id', '{{%event}}', 'id', 'CASCADE');
+        $this->addForeignKey('fk-application-shift_id', '{{%application}}', 'shift_id', '{{%shift}}', 'id', 'CASCADE');
+        $this->createIndex('uq-application-user-shift', '{{%application}}', ['user_id', 'shift_id'], true);
+    }
+
+    public function safeDown()
+    {
+        // pela ordem inversa, por causa das chaves estrangeiras
+        $this->dropTable('{{%application}}');
+        $this->dropTable('{{%shift}}');
+        $this->dropTable('{{%event}}');
+    }
+```
+
+No ficheiro `m..._seed_demo_events.php`, faz o mesmo com:
+
+```php
+    // email => [nome, user.status, account_status, data de registo, localização, website, descrição]
+    private const COMPANIES = [
+        'maria@horizonte.pt' => ['Associação Horizonte', 10, 'APPROVED', '2025-06-21', 'Leiria', 'www.horizonte.pt', 'Associação de apoio à comunidade.'],
+        'voluntariado@cm-leiria.pt' => ['Câmara Municipal de Leiria', 9, 'PENDING', '2026-11-16', 'Leiria', 'www.cm-leiria.pt', 'Entidade municipal responsável por iniciativas locais de voluntariado.'],
+        'pedro@gruposol.pt' => ['Grupo Sol', 9, 'PENDING', '2026-11-18', 'Marinha Grande', 'www.gruposol.pt', 'Grupo empresarial com programa de responsabilidade social.'],
+        'rita@refoodleiria.pt' => ['Refood Leiria', 9, 'REJECTED', '2026-10-02', 'Leiria', 'www.re-food.org', 'Recolha e distribuição de excedentes alimentares.'],
+        'geral@verdefuturo.pt' => ['Verde Futuro', 9, 'SUSPENDED', '2026-09-11', 'Pombal', 'www.verdefuturo.pt', 'Associação ambiental.'],
+    ];
+
+    // [email da empresa, título, estado, dia, categoria]
+    private const EVENTS = [
+        ['maria@horizonte.pt', 'Limpeza da praia', 'PUBLISHED', '2026-11-24', 'Apoio comunitário'],
+        ['voluntariado@cm-leiria.pt', 'Banco alimentar', 'DRAFT', '2026-11-28', 'Apoio social'],
+        ['pedro@gruposol.pt', 'Plantação de árvores', 'CANCELLED', '2026-12-02', 'Ambiente'],
+        ['maria@horizonte.pt', 'Apoio a idosos', 'COMPLETED', '2026-11-10', 'Apoio social'],
+        ['rita@refoodleiria.pt', 'Recolha de roupa', 'ARCHIVED', '2026-10-05', 'Apoio social'],
+        ['voluntariado@cm-leiria.pt', 'Workshop de CV', 'PUBLISHED', '2026-12-12', 'Formação'],
+    ];
+
+    // contas que esta migration cria (as outras já existiam)
+    private const NEW_ACCOUNTS = ['voluntariado@cm-leiria.pt', 'geral@verdefuturo.pt'];
+
+    public function safeUp()
+    {
+        $ids = [];
+        foreach (self::COMPANIES as $email => $company) {
+            $ids[$email] = $this->saveCompany($email, $company);
+        }
+
+        $shifts = [];
+        foreach (self::EVENTS as [$email, $title, $status, $day, $category]) {
+            $company = self::COMPANIES[$email];
+            $this->insert('{{%event}}', [
+                'creator_id' => $ids[$email],
+                'title' => $title,
+                'description' => "Atividade de voluntariado aberta à comunidade, organizada por {$company[0]}.",
+                'category' => $category,
+                'location' => $company[4],
+                'start_time' => "$day 09:00:00",
+                'end_time' => "$day 13:00:00",
+                'application_deadline' => date('Y-m-d 23:59:00', strtotime("$day -2 days")),
+                'capacity' => 50,
+                'status' => $status,
+                'created_at' => time(),
+                'updated_at' => time(),
+            ]);
+            $eventId = (int) $this->db->getLastInsertID();
+
+            $this->insert('{{%shift}}', [
+                'event_id' => $eventId,
+                'name' => 'Turno da manhã',
+                'start_time' => "$day 09:00:00",
+                'end_time' => "$day 13:00:00",
+                'capacity' => 24,
+                'created_at' => time(),
+                'updated_at' => time(),
+            ]);
+            $shifts[$title] = [$eventId, (int) $this->db->getLastInsertID()];
+        }
+
+        $this->seedApplications($shifts);
+    }
+
+    public function safeDown()
+    {
+        $ids = (new \yii\db\Query())->select('id')->from('{{%user}}')
+            ->where(['email' => array_keys(self::COMPANIES)])->column($this->db);
+
+        // os turnos e as candidaturas desaparecem com o evento (CASCADE)
+        $this->delete('{{%event}}', ['creator_id' => $ids]);
+        $this->delete('{{%user}}', ['email' => self::NEW_ACCOUNTS]);
+    }
+
+    /** Cria ou atualiza a conta e o perfil de uma empresa; devolve o id. */
+    private function saveCompany(string $email, array $company): int
+    {
+        [$name, $status, $accountStatus, $registered, $location, $website, $description] = $company;
+
+        $id = (new \yii\db\Query())->select('id')->from('{{%user}}')->where(['email' => $email])->scalar($this->db);
+
+        if ($id === false) {
+            $security = Yii::$app->security;
+            $this->insert('{{%user}}', [
+                'username' => $name,
+                'auth_key' => $security->generateRandomString(),
+                'password_hash' => $security->generatePasswordHash($security->generateRandomString()),
+                'email' => $email,
+                'status' => $status,
+                'created_at' => strtotime($registered),
+                'updated_at' => time(),
+            ]);
+            $id = $this->db->getLastInsertID();
+        } else {
+            $this->update('{{%user}}', ['status' => $status, 'created_at' => strtotime($registered)], ['id' => $id]);
+        }
+
+        $profile = [
+            'name' => $name,
+            'account_type' => 'COMPANY',
+            'account_status' => $accountStatus,
+            'location' => $location,
+            'website' => $website,
+            'description' => $description,
+            'rejection_reason' => $accountStatus === 'REJECTED' ? 'Dados da organização por confirmar.' : null,
+            'suspended_until' => $accountStatus === 'SUSPENDED' ? date('Y-m-d H:i:s', strtotime('+1 year')) : null,
+            'suspension_reason' => $accountStatus === 'SUSPENDED' ? 'Conta de demonstração suspensa.' : null,
+            'updated_at' => time(),
+        ];
+
+        $exists = (new \yii\db\Query())->from('{{%user_details}}')->where(['user_id' => $id])->exists($this->db);
+        if ($exists) {
+            $this->update('{{%user_details}}', $profile, ['user_id' => $id]);
+        } else {
+            $this->insert('{{%user_details}}', $profile + ['user_id' => $id, 'created_at' => time()]);
+        }
+
+        return (int) $id;
+    }
+
+    /** Algumas candidaturas de voluntários de demonstração, para haver contagens. */
+    private function seedApplications(array $shifts): void
+    {
+        $volunteers = (new \yii\db\Query())->select('id')->from('{{%user}}')
+            ->where(['email' => ['ana.silva@email.pt', 'joao.pereira@email.pt', 'carlos.mendes@email.pt']])
+            ->column($this->db);
+
+        foreach (['Limpeza da praia', 'Workshop de CV'] as $title) {
+            [$eventId, $shiftId] = $shifts[$title];
+
+            foreach ($volunteers as $userId) {
+                $this->insert('{{%application}}', [
+                    'user_id' => $userId,
+                    'event_id' => $eventId,
+                    'shift_id' => $shiftId,
+                    'submitted_at' => date('Y-m-d H:i:s'),
+                    'status' => 'PENDING',
+                    'created_at' => time(),
+                    'updated_at' => time(),
+                ]);
+            }
+        }
+    }
+```
+
+Esta segunda migration dá nomes de organização às três empresas de demonstração (Maria Costa passa a *Associação Horizonte*, Pedro Santos a *Grupo Sol*, Rita Nunes a *Refood Leiria*), cria mais duas, seis eventos com um turno cada e algumas candidaturas.
+
+```bash
+cleanserve php yii migrate
+```
+
+**Verificar:** `2 migrations were applied`.
+
+---
+
+### Passo 2 — Modelos, com o Gii na consola
+
+O Gii também funciona na linha de comandos (e assim não apanhas o defeito do `<script>` no browser):
+
+```bash
+cleanserve php yii gii/model --tableName=event --modelClass=Event --ns='common\models' --interactive=0
+```
+
+```bash
+cleanserve php yii gii/model --tableName=shift --modelClass=Shift --ns='common\models' --interactive=0
+```
+
+```bash
+cleanserve php yii gii/model --tableName=application --modelClass=Application --ns='common\models' --interactive=0
+```
+
+`Shift.php` e `Application.php` ficam **como o Gii os gerou** (abre-os e vê as `rules()` e as relações que saíram das chaves estrangeiras).
+
+`web/common/models/Event.php` (ficheiro completo: junta as constantes de estado e as regras de moderação)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace common\models;
+
+use yii\behaviors\TimestampBehavior;
+use yii\db\ActiveQuery;
+use yii\db\ActiveRecord;
+
+/**
+ * Evento de voluntariado.
+ *
+ * @property int $id
+ * @property int $creator_id
+ * @property string $title
+ * @property string $description
+ * @property string $category
+ * @property string $location
+ * @property string $start_time
+ * @property string $end_time
+ * @property string $application_deadline
+ * @property int $capacity
+ * @property string $status
+ *
+ * @property User $creator
+ * @property Shift[] $shifts
+ * @property Application[] $applications
+ */
+class Event extends ActiveRecord
+{
+    public const STATUS_DRAFT = 'DRAFT';
+    public const STATUS_PUBLISHED = 'PUBLISHED';
+    public const STATUS_CANCELLED = 'CANCELLED';
+    public const STATUS_COMPLETED = 'COMPLETED';
+    public const STATUS_ARCHIVED = 'ARCHIVED';
+
+    public static function tableName(): string
+    {
+        return '{{%event}}';
+    }
+
+    public function behaviors(): array
+    {
+        return [
+            TimestampBehavior::class,
+        ];
+    }
+
+    public function rules(): array
+    {
+        return [
+            [['creator_id', 'title', 'description', 'category', 'location', 'start_time', 'end_time', 'application_deadline', 'capacity'], 'required'],
+            ['title', 'string', 'max' => 150],
+            ['category', 'string', 'max' => 50],
+            ['location', 'string', 'max' => 150],
+            ['capacity', 'integer', 'min' => 1],
+            ['status', 'in', 'range' => array_keys(self::statusLabels())],
+            ['end_time', 'compare', 'compareAttribute' => 'start_time', 'operator' => '>'],
+            ['application_deadline', 'compare', 'compareAttribute' => 'start_time', 'operator' => '<='],
+        ];
+    }
+
+    public static function statusLabels(): array
+    {
+        return [
+            self::STATUS_DRAFT => 'Rascunho',
+            self::STATUS_PUBLISHED => 'Publicado',
+            self::STATUS_CANCELLED => 'Cancelado',
+            self::STATUS_COMPLETED => 'Concluído',
+            self::STATUS_ARCHIVED => 'Arquivado',
+        ];
+    }
+
+    public function getStatusLabel(): string
+    {
+        return self::statusLabels()[$this->status] ?? $this->status;
+    }
+
+    /** Só se cancela um evento publicado. */
+    public function canCancel(): bool
+    {
+        return $this->status === self::STATUS_PUBLISHED;
+    }
+
+    /** Arquiva-se o que já esteve público. */
+    public function canArchive(): bool
+    {
+        return in_array($this->status, [self::STATUS_PUBLISHED, self::STATUS_CANCELLED, self::STATUS_COMPLETED], true);
+    }
+
+    public function getCreator(): ActiveQuery
+    {
+        return $this->hasOne(User::class, ['id' => 'creator_id']);
+    }
+
+    public function getShifts(): ActiveQuery
+    {
+        return $this->hasMany(Shift::class, ['event_id' => 'id']);
+    }
+
+    public function getApplications(): ActiveQuery
+    {
+        return $this->hasMany(Application::class, ['event_id' => 'id']);
+    }
+}
+```
+
+---
+
+### Passo 3 — Empresas: validar e rejeitar
+
+Cria `web/backend/models/RejectForm.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\models;
+
+use common\models\User;
+use common\models\UserDetails;
+use Yii;
+use yii\base\Model;
+
+/**
+ * Rejeição de uma conta de empresa, com o motivo (RF-BO-06).
+ */
+class RejectForm extends Model
+{
+    public string $reason = '';
+
+    public function rules(): array
+    {
+        return [
+            ['reason', 'trim'],
+            ['reason', 'required'],
+            ['reason', 'string', 'max' => 255],
+        ];
+    }
+
+    public function attributeLabels(): array
+    {
+        return [
+            'reason' => 'Motivo da rejeição',
+        ];
+    }
+
+    public function apply(User $user): bool
+    {
+        if (!$this->validate()) {
+            return false;
+        }
+
+        $transaction = Yii::$app->db->beginTransaction();
+
+        try {
+            $user->status = User::STATUS_INACTIVE;
+            $user->save(false);
+
+            $user->details->account_status = UserDetails::STATUS_REJECTED;
+            $user->details->rejection_reason = $this->reason;
+            $user->details->save(false);
+
+            $transaction->commit();
+        } catch (\Throwable $e) {
+            $transaction->rollBack();
+            throw $e;
+        }
+
+        return true;
+    }
+}
+```
+
+`web/backend/controllers/CompanyController.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use backend\models\RejectForm;
+use common\models\User;
+use common\models\UserDetails;
+use Yii;
+use yii\data\ActiveDataProvider;
+use yii\filters\AccessControl;
+use yii\filters\VerbFilter;
+use yii\web\Controller;
+use yii\web\NotFoundHttpException;
+use yii\web\Response;
+
+class CompanyController extends Controller
+{
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    ['allow' => true, 'roles' => ['@']],
+                ],
+            ],
+            'verbs' => [
+                'class' => VerbFilter::class,
+                'actions' => [
+                    'approve' => ['POST'],
+                ],
+            ],
+        ];
+    }
+
+    public function actionIndex(): string
+    {
+        $q = trim((string) Yii::$app->request->get('q', ''));
+        $status = (string) Yii::$app->request->get('status', '');
+
+        $query = $this->companies()
+            ->andFilterWhere(['or', ['like', 'user_details.name', $q], ['like', 'user.email', $q]])
+            ->andFilterWhere(['user_details.account_status' => $status])
+            ->orderBy(['user_details.name' => SORT_ASC]);
+
+        return $this->render('index', [
+            'dataProvider' => new ActiveDataProvider([
+                'query' => $query,
+                'pagination' => ['pageSize' => 10],
+                'sort' => false,
+            ]),
+            'q' => $q,
+            'status' => $status,
+        ]);
+    }
+
+    /** Valida uma conta de empresa pendente (ou antes rejeitada). */
+    public function actionApprove(int $id): Response
+    {
+        $user = $this->findModel($id);
+        $allowed = [UserDetails::STATUS_PENDING, UserDetails::STATUS_REJECTED];
+
+        if (!in_array($user->details->account_status, $allowed, true)) {
+            Yii::$app->session->setFlash('error', 'Esta empresa não está à espera de validação.');
+            return $this->redirect(['index']);
+        }
+
+        $user->status = User::STATUS_ACTIVE;
+        $user->save(false);
+
+        $user->details->account_status = UserDetails::STATUS_APPROVED;
+        $user->details->rejection_reason = null;
+        $user->details->save(false);
+
+        $this->notify($user, 'A tua conta foi aprovada', 'A conta da tua organização no VolLink foi aprovada.');
+        Yii::$app->session->setFlash('success', 'Empresa validada.');
+
+        return $this->redirect(['index']);
+    }
+
+    public function actionReject(int $id): string|Response
+    {
+        $user = $this->findModel($id);
+
+        if ($user->details->account_status !== UserDetails::STATUS_PENDING) {
+            Yii::$app->session->setFlash('error', 'Só se rejeitam empresas pendentes.');
+            return $this->redirect(['index']);
+        }
+
+        $model = new RejectForm();
+
+        if ($model->load(Yii::$app->request->post()) && $model->apply($user)) {
+            $this->notify($user, 'A tua conta foi rejeitada', 'Motivo: ' . $model->reason);
+            Yii::$app->session->setFlash('success', 'Empresa rejeitada.');
+            return $this->redirect(['index']);
+        }
+
+        return $this->render('reject', ['model' => $model, 'user' => $user]);
+    }
+
+    /** Em desenvolvimento o email fica guardado em backend/runtime/mail. */
+    private function notify(User $user, string $subject, string $body): void
+    {
+        Yii::$app->mailer->compose()
+            ->setFrom([Yii::$app->params['senderEmail'] => 'VolLink'])
+            ->setTo($user->email)
+            ->setSubject($subject)
+            ->setTextBody($body)
+            ->send();
+    }
+
+    /** Contas de empresa que não foram eliminadas. */
+    private function companies(): \yii\db\ActiveQuery
+    {
+        return User::find()
+            ->joinWith('details')
+            ->where(['user_details.account_type' => UserDetails::TYPE_COMPANY])
+            ->andWhere(['!=', 'user.status', User::STATUS_DELETED]);
+    }
+
+    protected function findModel(int $id): User
+    {
+        $model = $this->companies()->andWhere(['user.id' => $id])->one();
+
+        if ($model === null) {
+            throw new NotFoundHttpException('Empresa não encontrada.');
+        }
+
+        return $model;
+    }
+}
+```
+
+`web/backend/views/company/index.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var yii\data\ActiveDataProvider $dataProvider */
+/** @var string $q */
+/** @var string $status */
+
+use backend\helpers\Ui;
+use common\models\User;
+use common\models\UserDetails;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Empresas';
+$this->params['subtitle'] = 'Validar organizações e consultar contas';
+
+$states = ['PENDING' => 'PENDING', 'APPROVED' => 'APPROVED', 'REJECTED' => 'REJECTED', 'SUSPENDED' => 'SUSPENDED'];
+
+$website = function (?string $url): string {
+    if ($url === null || $url === '') {
+        return '—';
+    }
+    $href = preg_match('#^https?://#i', $url) ? $url : 'https://' . $url;
+
+    return Html::a(Html::encode($url), $href, ['target' => '_blank', 'rel' => 'noopener']);
+};
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['company/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-8">
+            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar empresa ou email']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('status', $status, $states, ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhuma empresa encontrada.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn (User $user) => Ui::person($user->name)],
+                ['label' => 'Email', 'value' => 'email'],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (User $user) => Ui::badge($user->details->account_status)],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn (User $user) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#company-' . $user->id],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $user) : ?>
+    <?php
+    $details = $user->details;
+    $footer = '';
+
+    if ($details->account_status === UserDetails::STATUS_PENDING) {
+        $footer .= Html::a('Rejeitar', ['reject', 'id' => $user->id], ['class' => 'btn btn-danger']);
+    }
+
+    if (in_array($details->account_status, [UserDetails::STATUS_PENDING, UserDetails::STATUS_REJECTED], true)) {
+        $footer .= Html::a('Validar', ['approve', 'id' => $user->id], [
+            'class' => 'btn btn-teal',
+            'data' => ['method' => 'post'],
+        ]);
+    }
+    ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'company-' . $user->id,
+        'header' => Ui::avatar($user->name)
+            . '<div class="mr-auto ml-2"><h5 class="mb-1">' . Html::encode($user->name) . '</h5>'
+            . Ui::badge($details->account_status)
+            . '<div class="small text-muted">' . Html::encode($user->email) . '</div></div>',
+        'body' => '<h6 class="font-weight-bold">Informação da empresa</h6>'
+            . '<p class="text-muted">' . Html::encode($details->description) . '</p>'
+            . DetailView::widget([
+                'model' => $user,
+                'options' => ['class' => 'table vl-detail'],
+                'attributes' => [
+                    ['label' => 'Website', 'format' => 'raw', 'value' => $website($details->website)],
+                    ['label' => 'Localização', 'value' => $details->location ?: '—'],
+                    ['label' => 'Data de registo', 'value' => date('d/m/Y', $user->created_at)],
+                    ['label' => 'Estado', 'format' => 'raw', 'value' => Ui::badge($details->account_status)],
+                    [
+                        'label' => 'Motivo',
+                        'value' => $details->rejection_reason,
+                        'visible' => $details->account_status === UserDetails::STATUS_REJECTED,
+                    ],
+                ],
+            ]),
+        'footer' => $footer,
+    ]) ?>
+<?php endforeach ?>
+```
+
+Cria `web/backend/views/company/reject.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var backend\models\RejectForm $model */
+/** @var common\models\User $user */
+
+use yii\bootstrap4\ActiveForm;
+use yii\helpers\Html;
+
+$this->title = 'Rejeitar empresa';
+$this->params['subtitle'] = $user->name . ' (' . $user->email . ')';
+?>
+<div class="card">
+    <div class="card-body">
+        <?php $form = ActiveForm::begin(); ?>
+
+        <?= $form->field($model, 'reason')->textarea(['rows' => 3, 'maxlength' => 255]) ?>
+
+        <?= Html::submitButton('Rejeitar', ['class' => 'btn btn-danger']) ?>
+        <?= Html::a('Cancelar', ['index'], ['class' => 'btn btn-link']) ?>
+
+        <?php ActiveForm::end(); ?>
+    </div>
+</div>
+```
+
+Uma empresa não é uma tabela à parte: é um `user` com `account_type = COMPANY` no perfil.
+
+---
+
+### Passo 4 — Eventos: cancelar e arquivar
+
+`web/backend/controllers/EventController.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use common\models\Event;
+use Yii;
+use yii\data\ActiveDataProvider;
+use yii\filters\AccessControl;
+use yii\filters\VerbFilter;
+use yii\web\Controller;
+use yii\web\NotFoundHttpException;
+use yii\web\Response;
+
+class EventController extends Controller
+{
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    ['allow' => true, 'roles' => ['@']],
+                ],
+            ],
+            'verbs' => [
+                'class' => VerbFilter::class,
+                'actions' => [
+                    'cancel' => ['POST'],
+                    'archive' => ['POST'],
+                ],
+            ],
+        ];
+    }
+
+    public function actionIndex(): string
+    {
+        $q = trim((string) Yii::$app->request->get('q', ''));
+        $status = (string) Yii::$app->request->get('status', '');
+
+        $query = Event::find()
+            ->with(['creator.details', 'shifts', 'applications']) // evita uma consulta por linha
+            ->andFilterWhere(['like', 'title', $q])
+            ->andFilterWhere(['status' => $status])
+            ->orderBy(['id' => SORT_ASC]);
+
+        return $this->render('index', [
+            'dataProvider' => new ActiveDataProvider([
+                'query' => $query,
+                'pagination' => ['pageSize' => 10],
+                'sort' => false,
+            ]),
+            'q' => $q,
+            'status' => $status,
+        ]);
+    }
+
+    /** Moderação: cancela um evento publicado (RF-BO-02). */
+    public function actionCancel(int $id): Response
+    {
+        $event = $this->findModel($id);
+
+        if (!$event->canCancel()) {
+            Yii::$app->session->setFlash('error', 'Só se cancelam eventos publicados.');
+        } else {
+            $event->status = Event::STATUS_CANCELLED;
+            $event->save(false);
+            Yii::$app->session->setFlash('success', 'Evento cancelado.');
+        }
+
+        return $this->redirect(['index']);
+    }
+
+    public function actionArchive(int $id): Response
+    {
+        $event = $this->findModel($id);
+
+        if (!$event->canArchive()) {
+            Yii::$app->session->setFlash('error', 'Este evento não pode ser arquivado.');
+        } else {
+            $event->status = Event::STATUS_ARCHIVED;
+            $event->save(false);
+            Yii::$app->session->setFlash('success', 'Evento arquivado.');
+        }
+
+        return $this->redirect(['index']);
+    }
+
+    protected function findModel(int $id): Event
+    {
+        $model = Event::findOne($id);
+
+        if ($model === null) {
+            throw new NotFoundHttpException('Evento não encontrado.');
+        }
+
+        return $model;
+    }
+}
+```
+
+`web/backend/views/event/index.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var yii\data\ActiveDataProvider $dataProvider */
+/** @var string $q */
+/** @var string $status */
+
+use backend\helpers\Ui;
+use common\models\Event;
+use yii\bootstrap4\LinkPager;
+use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\widgets\DetailView;
+
+$this->title = 'Eventos';
+$this->params['subtitle'] = 'Consultar e moderar eventos da plataforma';
+
+$when = fn (string $value) => date('d/m/Y, H:i', strtotime($value));
+?>
+<div class="card">
+    <div class="card-body">
+        <?= Html::beginForm(['event/index'], 'get', ['class' => 'form-row']) ?>
+        <div class="col-md-8">
+            <?= Html::textInput('q', $q, ['class' => 'form-control', 'placeholder' => 'Pesquisar evento']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::dropDownList('status', $status, Event::statusLabels(), ['class' => 'form-control', 'prompt' => 'Todos']) ?>
+        </div>
+        <div class="col-md-2">
+            <?= Html::submitButton('Filtrar', ['class' => 'btn btn-teal btn-block']) ?>
+        </div>
+        <?= Html::endForm() ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $dataProvider,
+            'layout' => "{items}\n{summary}\n{pager}",
+            'summary' => 'A mostrar {begin}–{end} de {totalCount}',
+            'emptyText' => 'Nenhum evento encontrado.',
+            'tableOptions' => ['class' => 'table table-hover mb-0'],
+            'pager' => ['class' => LinkPager::class],
+            'columns' => [
+                ['label' => 'Evento', 'value' => 'title'],
+                ['label' => 'Empresa', 'value' => fn (Event $event) => $event->creator->name],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (Event $event) => Ui::badge($event->statusLabel)],
+                ['label' => 'Data', 'value' => fn (Event $event) => date('d/m/Y', strtotime($event->start_time))],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn (Event $event) => Html::button('Ver', [
+                        'class' => 'btn btn-outline-secondary btn-sm',
+                        'data' => ['toggle' => 'modal', 'target' => '#event-' . $event->id],
+                    ]),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<?php foreach ($dataProvider->getModels() as $event) : ?>
+    <?php
+    $shifts = '';
+    foreach ($event->shifts as $shift) {
+        $shifts .= '<div class="border rounded p-3 mb-2 d-flex justify-content-between align-items-center">'
+            . '<div><strong>' . Html::encode($shift->name ?: 'Turno') . '</strong><div class="small text-muted">'
+            . date('H:i', strtotime($shift->start_time)) . ' — ' . date('H:i', strtotime($shift->end_time))
+            . '</div></div><span class="small text-muted">' . (int) $shift->capacity . ' vagas</span></div>';
+    }
+
+    $footer = '';
+    if ($event->canArchive()) {
+        $footer .= Html::a('Arquivar evento', ['archive', 'id' => $event->id], [
+            'class' => 'btn btn-outline-secondary',
+            'data' => ['method' => 'post', 'confirm' => 'Arquivar este evento?'],
+        ]);
+    }
+    if ($event->canCancel()) {
+        $footer .= Html::a('Cancelar evento', ['cancel', 'id' => $event->id], [
+            'class' => 'btn btn-danger',
+            'data' => ['method' => 'post', 'confirm' => 'Cancelar este evento?'],
+        ]);
+    }
+    ?>
+    <?= $this->render('//layouts/_drawer', [
+        'id' => 'event-' . $event->id,
+        'header' => '<div class="mr-auto"><h5 class="mb-0">' . Html::encode($event->title) . ' ' . Ui::badge($event->statusLabel) . '</h5>'
+            . '<small class="text-muted">' . Html::encode($event->creator->name) . '</small></div>',
+        'body' => '<h6 class="font-weight-bold">Descrição</h6>'
+            . '<p class="text-muted">' . Html::encode($event->description) . '</p>'
+            . DetailView::widget([
+                'model' => $event,
+                'options' => ['class' => 'table vl-detail'],
+                'attributes' => [
+                    ['label' => 'Categoria', 'value' => $event->category],
+                    ['label' => 'Localização', 'value' => $event->location],
+                    ['label' => 'Início', 'value' => $when($event->start_time)],
+                    ['label' => 'Fim', 'value' => $when($event->end_time)],
+                    ['label' => 'Prazo de candidatura', 'value' => date('d/m/Y', strtotime($event->application_deadline))],
+                    ['label' => 'Capacidade', 'value' => $event->capacity . ' voluntários'],
+                    ['label' => 'Candidaturas', 'value' => count($event->applications)],
+                ],
+            ])
+            . '<h6 class="font-weight-bold">Turnos</h6>' . ($shifts ?: '<p class="text-muted">Sem turnos.</p>'),
+        'footer' => $footer,
+    ]) ?>
+<?php endforeach ?>
+```
+
+Os botões só aparecem quando a mudança de estado é permitida, e o controller volta a confirmar no servidor.
+
+---
+
+### Passo 5 — Dashboard
+
+`web/backend/controllers/SiteController.php` (ficheiro completo: sai o `actionNotYet`)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace backend\controllers;
+
+use common\models\Application;
+use common\models\Event;
+use common\models\LoginForm;
+use common\models\User;
+use common\models\UserDetails;
+use Yii;
+use yii\data\ActiveDataProvider;
+use yii\filters\AccessControl;
+use yii\filters\VerbFilter;
+use yii\web\Controller;
+use yii\web\ErrorAction;
+use yii\web\Response;
+
+/**
+ * Site controller
+ */
+class SiteController extends Controller
+{
+    /**
+     * {@inheritdoc}
+     */
+    public function behaviors(): array
+    {
+        return [
+            'access' => [
+                'class' => AccessControl::class,
+                'rules' => [
+                    [
+                        'actions' => ['login', 'error'],
+                        'allow' => true,
+                    ],
+                    [
+                        'actions' => ['logout', 'index'],
+                        'allow' => true,
+                        'roles' => ['@'],
+                    ],
+                ],
+            ],
+            'verbs' => [
+                'class' => VerbFilter::class,
+                'actions' => [
+                    'logout' => ['post'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function actions(): array
+    {
+        return [
+            'error' => [
+                'class' => ErrorAction::class,
+                // quem não fez login não vê o menu do back-office
+                'layout' => Yii::$app->user->isGuest ? 'blank' : 'main',
+            ],
+        ];
+    }
+
+    /**
+     * Dashboard: estatísticas básicas (RF-BO-04).
+     */
+    public function actionIndex(): string
+    {
+        $pending = User::find()
+            ->joinWith('details')
+            ->where([
+                'user_details.account_type' => UserDetails::TYPE_COMPANY,
+                'user_details.account_status' => UserDetails::STATUS_PENDING,
+            ])
+            ->andWhere(['!=', 'user.status', User::STATUS_DELETED])
+            ->orderBy(['user.created_at' => SORT_ASC]);
+
+        return $this->render('index', [
+            'totals' => [
+                'users' => User::find()->where(['!=', 'status', User::STATUS_DELETED])->count(),
+                'pending' => (clone $pending)->count(),
+                'events' => Event::find()->where(['status' => Event::STATUS_PUBLISHED])->count(),
+                'applications' => Application::find()->count(),
+            ],
+            'companies' => new ActiveDataProvider([
+                'query' => $pending->limit(5),
+                'pagination' => false,
+                'sort' => false,
+            ]),
+            'events' => new ActiveDataProvider([
+                'query' => Event::find()->with('creator.details')->orderBy(['id' => SORT_DESC])->limit(3),
+                'pagination' => false,
+                'sort' => false,
+            ]),
+        ]);
+    }
+
+    /**
+     * Login action.
+     *
+     * @return string|Response
+     */
+    public function actionLogin(): string|Response
+    {
+        if (!Yii::$app->user->isGuest) {
+            return $this->goHome();
+        }
+
+        $this->layout = 'blank';
+
+        $model = new LoginForm();
+        $model->rememberMe = false;
+        if ($model->load(Yii::$app->request->post()) && $model->login()) {
+            return $this->goBack();
+        }
+
+        $model->password = '';
+
+        return $this->render('login', [
+            'model' => $model,
+        ]);
+    }
+
+    /**
+     * Logout action.
+     *
+     * @return Response
+     */
+    public function actionLogout(): Response
+    {
+        Yii::$app->user->logout();
+
+        return $this->goHome();
+    }
+}
+```
+
+`web/backend/views/site/index.php` (ficheiro completo)
+
+```php
+<?php
+
+declare(strict_types=1);
+
+/** @var yii\web\View $this */
+/** @var array<string, int|string> $totals */
+/** @var yii\data\ActiveDataProvider $companies */
+/** @var yii\data\ActiveDataProvider $events */
+
+use backend\helpers\Ui;
+use common\models\Event;
+use common\models\User;
+use hail812\adminlte\widgets\InfoBox;
+use yii\grid\GridView;
+use yii\helpers\Html;
+
+$this->title = 'Dashboard';
+$this->params['subtitle'] = 'Visão geral da plataforma';
+
+// [texto, número, ícone, cor]
+$stats = [
+    ['Utilizadores', $totals['users'], 'fas fa-users', 'teal'],
+    ['Empresas pendentes', $totals['pending'], 'fas fa-clipboard-list', 'warning'],
+    ['Eventos publicados', $totals['events'], 'fas fa-calendar-check', 'teal'],
+    ['Candidaturas', $totals['applications'], 'fas fa-check-square', 'teal'],
+];
+?>
+<div class="row">
+    <?php foreach ($stats as [$text, $number, $icon, $color]) : ?>
+        <div class="col-md-6 col-xl-3">
+            <?= InfoBox::widget([
+                'text' => $text,
+                'number' => (string) $number,
+                'icon' => $icon,
+                'iconTheme' => $color,
+                'options' => ['class' => 'info-box vl-stat'],
+            ]) ?>
+        </div>
+    <?php endforeach ?>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex align-items-center">
+        <h3 class="card-title">Empresas pendentes</h3>
+        <?= Html::a('Ver todas <i class="fas fa-arrow-right"></i>', ['company/index'], ['class' => 'ml-auto']) ?>
+    </div>
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $companies,
+            'summary' => '',
+            'tableOptions' => ['class' => 'table mb-0'],
+            'columns' => [
+                ['label' => 'Empresa', 'format' => 'raw', 'value' => fn (User $user) => Ui::person($user->name)],
+                ['label' => 'Email', 'value' => 'email'],
+                ['label' => 'Data', 'value' => fn (User $user) => date('d/m/Y', $user->created_at)],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (User $user) => Ui::badge($user->details->account_status)],
+                [
+                    'label' => 'Ação',
+                    'format' => 'raw',
+                    'value' => fn (User $user) => Html::a('Validar', ['company/index', 'q' => $user->email], ['class' => 'btn btn-outline-secondary btn-sm']),
+                ],
+            ],
+        ]) ?>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header d-flex align-items-center">
+        <h3 class="card-title">Eventos recentes</h3>
+        <?= Html::a('Ver todos <i class="fas fa-arrow-right"></i>', ['event/index'], ['class' => 'ml-auto']) ?>
+    </div>
+    <div class="card-body p-0 table-responsive">
+        <?= GridView::widget([
+            'dataProvider' => $events,
+            'summary' => '',
+            'tableOptions' => ['class' => 'table mb-0'],
+            'columns' => [
+                ['label' => 'Evento', 'value' => 'title'],
+                ['label' => 'Empresa', 'value' => fn (Event $event) => $event->creator->name],
+                ['label' => 'Estado', 'format' => 'raw', 'value' => fn (Event $event) => Ui::badge($event->statusLabel)],
+                ['label' => 'Data', 'value' => fn (Event $event) => date('d/m/Y', strtotime($event->start_time))],
+                ['label' => 'Ação', 'format' => 'raw', 'value' => fn (Event $event) => Html::a('Ver', ['event/index', 'q' => $event->title])],
+            ],
+        ]) ?>
+    </div>
+</div>
+```
+
+---
+
+### Passo 6 — Apagar os dados de exemplo
+
+```bash
+git rm backend/models/SampleData.php
+```
+
+Confirma que já nada os usa (não deve escrever nada):
+
+```bash
+git grep -n "SampleData\|not-yet" -- backend
+```
+
+---
+
+### Passo 7 — Testar no browser
+
+1. **Dashboard:** 2 empresas pendentes, 2 eventos publicados; os números batem com as listas.
+2. **Empresas → Câmara Municipal de Leiria → Ver → Validar:** passa a `APPROVED`.
+3. **Empresas → Grupo Sol → Ver → Rejeitar:** escreve um motivo; no painel aparece o motivo.
+4. Os dois emails ficaram guardados em `backend/runtime/mail/` (em desenvolvimento não são enviados).
+5. **Eventos → Limpeza da praia → Ver → Cancelar evento:** passa a *Cancelado* e o botão desaparece.
+6. No mesmo evento, **Arquivar evento:** passa a *Arquivado*.
+7. **Banco alimentar** (rascunho) não tem botões: o SysAdmin não mexe em rascunhos.
+
+---
+
+### Passo 8 — Guardar
+
+```bash
+git add -A . ../Docs/diario-pair-programming.md
+```
+
+```bash
+git commit -m "feat(backend): company validation, event moderation and real dashboard"
+```
+
+### Notas
+
+- O dashboard mostra em *Eventos recentes* os três criados por último, por isso não são os mesmos do mockup.
+- As candidaturas são poucas (as de demonstração), não os 312 do mockup.
+- As **horas** do RF-BO-04 precisam da tabela `attendance`, que só faz sentido quando houver presenças.
+- Continua a faltar o **RBAC**: qualquer conta ativa entra no back-office. É o próximo guia.
